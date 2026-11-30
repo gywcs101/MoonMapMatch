@@ -12,10 +12,15 @@ pub fn MatchReport::to_geojson(self : MatchReport) -> Json {
         }
       }
     }
-    if coordinates.length() < 2 { continue }
+    if coordinates.length() < 2 {
+      continue
+    }
     features.push({
       "type": "Feature",
-      "geometry": { "type": "LineString", "coordinates": ToJson::to_json(coordinates) },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": ToJson::to_json(coordinates),
+      },
       "properties": {
         "first_point": ToJson::to_json(leg.first_point),
         "last_point": ToJson::to_json(leg.last_point),

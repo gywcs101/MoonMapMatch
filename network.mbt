@@ -31,7 +31,7 @@ pub(all) struct TurnRule {
 ///|
 #derive(Debug, FromJson, ToJson)
 pub(all) struct NetworkData {
-  version : Int
+  version : Int32
   nodes : Array[RoadNode]
   edges : Array[RoadEdge]
   turns : Array[TurnRule]
@@ -53,8 +53,8 @@ priv struct XY {
 ///|
 priv struct Edge {
   id : String
-  from : Int
-  to : Int
+  from : Int32
+  to : Int32
   shape : Array[XY]
   offsets : Array[Double]
   length : Double
@@ -64,7 +64,7 @@ priv struct Edge {
 ///|
 priv struct Rule {
   only : Bool
-  edges : Array[Int]
+  edges : Array[Int32]
 }
 
 ///|
@@ -72,11 +72,11 @@ pub struct Network {
   priv origin : Coordinate
   priv lon_scale : Double
   priv edges : Array[Edge]
-  priv outgoing : Array[Array[Int]]
-  priv cells : Map[(Int, Int), Array[(Int, Int)]]
-  priv long_segments : Array[(Int, Int)]
+  priv outgoing : Array[Array[Int32]]
+  priv cells : Map[(Int32, Int32), Array[(Int32, Int32)]]
+  priv long_segments : Array[(Int32, Int32)]
   priv rules : Array[Rule]
-  priv rule_starts : Map[Int, Array[Int]]
+  priv rule_starts : Map[Int32, Array[Int32]]
 }
 
 ///|
@@ -87,19 +87,26 @@ let cell_size : Double = 100.0
 
 ///|
 fn Coordinate::valid(self : Coordinate) -> Bool {
-  self.lon >= -180.0 && self.lon <= 180.0 &&
-  self.lat >= -90.0 && self.lat <= 90.0
+  self.lon >= -180.0 &&
+  self.lon <= 180.0 &&
+  self.lat >= -90.0 &&
+  self.lat <= 90.0
 }
 
 ///|
 fn project(point : Coordinate, origin : Coordinate, scale : Double) -> XY {
-  { x: (point.lon - origin.lon) * scale, y: (point.lat - origin.lat) * lat_scale }
+  {
+    x: (point.lon - origin.lon) * scale,
+    y: (point.lat - origin.lat) * lat_scale,
+  }
 }
 
 ///|
 fn Network::unproject(self : Network, point : XY) -> Coordinate {
-  { lon: self.origin.lon + point.x / self.lon_scale,
-    lat: self.origin.lat + point.y / lat_scale }
+  {
+    lon: self.origin.lon + point.x / self.lon_scale,
+    lat: self.origin.lat + point.y / lat_scale,
+  }
 }
 
 ///|
@@ -110,37 +117,41 @@ fn distance(a : XY, b : XY) -> Double {
 }
 
 ///|
-fn cell(value : Double) -> Int {
+fn cell(value : Double) -> Int32 {
   (value / cell_size).floor().to_int()
 }
 
 ///|
 pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
-  guard data.version == 1 else { raise InvalidNetwork("unsupported network version") }
+  guard data.version == 1 else {
+    raise InvalidNetwork("unsupported network version")
+  }
   guard data.nodes.length() > 0 && data.edges.length() > 0 else {
     raise InvalidNetwork("network needs nodes and roads")
   }
   let origin = data.nodes[0].point
   let lon_scale = lat_scale * @math.cos(origin.lat * 0.017453292519943295)
   guard lon_scale > 100.0 else { raise InvalidNetwork("polar network") }
-  let ids : Map[String, Int] = Map([])
+  let ids : Map[String, Int32] = Map([])
   for i, node in data.nodes {
     guard node.point.valid() && node.id != "" && !ids.contains(node.id) else {
       raise InvalidNetwork("invalid or duplicate node " + node.id)
     }
     guard (node.point.lon - origin.lon).abs() <= 10.0 &&
-          (node.point.lat - origin.lat).abs() <= 3.0 else {
+      (node.point.lat - origin.lat).abs() <= 3.0 else {
       raise InvalidNetwork("expected a regional network near node " + node.id)
     }
     ids[node.id] = i
   }
-  let edge_ids : Map[String, Int] = Map([])
+  let edge_ids : Map[String, Int32] = Map([])
   let uncertain : Map[String, Bool] = Map([])
-  for id in data.uncertain_edges { uncertain[id] = true }
+  for id in data.uncertain_edges {
+    uncertain[id] = true
+  }
   let edges : Array[Edge] = []
-  let outgoing : Array[Array[Int]] = Array::makei(data.nodes.length(), _ => [])
-  let cells : Map[(Int, Int), Array[(Int, Int)]] = Map([])
-  let long_segments : Array[(Int, Int)] = []
+  let outgoing : Array[Array[Int32]] = Array::makei(data.nodes.length(), _ => [])
+  let cells : Map[(Int32, Int32), Array[(Int32, Int32)]] = Map([])
+  let long_segments : Array[(Int32, Int32)] = []
   for i, road in data.edges {
     guard road.id != "" && !edge_ids.contains(road.id) else {
       raise InvalidNetwork("invalid or duplicate road " + road.id)
@@ -149,8 +160,8 @@ pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
       raise InvalidNetwork("missing node on road " + road.id)
     }
     guard road.shape.length() >= 2 &&
-          road.shape[0] == data.nodes[from].point &&
-          road.shape[road.shape.length() - 1] == data.nodes[to].point else {
+      road.shape[0] == data.nodes[from].point &&
+      road.shape[road.shape.length() - 1] == data.nodes[to].point else {
       raise InvalidNetwork("shape endpoints disagree on road " + road.id)
     }
     let shape : Array[XY] = []
@@ -158,8 +169,8 @@ pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
     let mut length = 0.0
     for j, point in road.shape {
       guard point.valid() &&
-            (point.lon - origin.lon).abs() <= 10.0 &&
-            (point.lat - origin.lat).abs() <= 3.0 else {
+        (point.lon - origin.lon).abs() <= 10.0 &&
+        (point.lat - origin.lat).abs() <= 3.0 else {
         raise InvalidNetwork("invalid shape coordinate on road " + road.id)
       }
       let xy = project(point, origin, lon_scale)
@@ -188,8 +199,15 @@ pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
       shape.push(xy)
     }
     // Zero-length connectors can preserve distinct topological nodes in real road networks.
-    edges.push({ id: road.id, from, to, shape, offsets, length,
-      uncertain: uncertain.contains(road.id) })
+    edges.push({
+      id: road.id,
+      from,
+      to,
+      shape,
+      offsets,
+      length,
+      uncertain: uncertain.contains(road.id),
+    })
     edge_ids[road.id] = i
     outgoing[from].push(i)
   }
@@ -199,12 +217,12 @@ pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
     }
   }
   let rules : Array[Rule] = []
-  let rule_starts : Map[Int, Array[Int]] = Map([])
+  let rule_starts : Map[Int32, Array[Int32]] = Map([])
   for rule in data.turns {
     guard (rule.kind == "no" || rule.kind == "only") && rule.edges.length() >= 2 else {
       raise InvalidNetwork("invalid turn rule")
     }
-    let path : Array[Int] = []
+    let path : Array[Int32] = []
     for id in rule.edges {
       guard edge_ids.get(id) is Some(edge) else {
         raise InvalidNetwork("unknown road in turn: " + id)
@@ -217,16 +235,25 @@ pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
       path.push(edge)
     }
     let index = rules.length()
-    rules.push({ only: rule.kind == "only", edges: path })
+    rules.push({ only: rule.kind == "only", edges: path, })
     match rule_starts.get(path[0]) {
       Some(items) => items.push(index)
       None => rule_starts[path[0]] = [index]
     }
   }
-  { origin, lon_scale, edges, outgoing, cells, long_segments, rules, rule_starts }
+  {
+    origin,
+    lon_scale,
+    edges,
+    outgoing,
+    cells,
+    long_segments,
+    rules,
+    rule_starts,
+  }
 }
 
 ///|
-pub fn Network::road_count(self : Network) -> Int {
+pub fn Network::road_count(self : Network) -> Int32 {
   self.edges.length()
 }
