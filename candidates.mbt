@@ -14,6 +14,7 @@ fn Network::candidates(self : Network, point : XY, radius : Double, count : Int)
     if visited.contains((i, j)) { return }
     visited[(i, j)] = true
     let road = self.edges[i]
+    if road.length < 0.001 { return }
     let a = road.shape[j]
     let b = road.shape[j + 1]
     let dx = b.x - a.x

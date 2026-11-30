@@ -1,4 +1,16 @@
 ///|
+#cfg(target="js")
+fn cli_args() -> Array[String] {
+  @env.args().iter().drop(1).to_array()
+}
+
+///|
+#cfg(not(target="js"))
+fn cli_args() -> Array[String] {
+  @env.args()
+}
+
+///|
 suberror UsageError {
   UsageError(String)
 }
@@ -9,10 +21,14 @@ let usage : String =
 
 ///|
 fn main {
-  run(@env.args()) catch {
+  run(cli_args()) catch {
     UsageError(message) => {
       eprintln(message)
       @sys.exit(2)
+    }
+    @matchlib.InvalidNetwork(message) | @matchlib.InvalidInput(message) => {
+      eprintln(message)
+      @sys.exit(1)
     }
     err => {
       eprintln(err.to_string())

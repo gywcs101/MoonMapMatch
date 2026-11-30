@@ -187,7 +187,7 @@ pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
       }
       shape.push(xy)
     }
-    guard length > 0.001 else { raise InvalidNetwork("zero length road " + road.id) }
+    // Zero-length connectors can preserve distinct topological nodes in real road networks.
     edges.push({ id: road.id, from, to, shape, offsets, length,
       uncertain: uncertain.contains(road.id) })
     edge_ids[road.id] = i
