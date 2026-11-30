@@ -1,5 +1,8 @@
-// import {
-//   "gywcs101/MoonMapMatch" @lib,
-// }
+import {
+  "gywcs101/MoonMapMatch" @matchlib,
+  "moonbitlang/x/fs",
+  "moonbitlang/x/sys",
+  "moonbitlang/core/env",
+}
 
 pkgtype(kind: "executable")

@@ -4,6 +4,7 @@ package "gywcs101/MoonMapMatch/cmd/main"
 // Values
 
 // Errors
+type UsageError
 
 // Types and methods
 
