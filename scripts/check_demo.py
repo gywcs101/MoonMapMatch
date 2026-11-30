@@ -8,18 +8,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from fixtures import CACHE, ROOT, fetch
-from benchmark import extract_route
-
-
-def artifact(package, target):
-    folder = ROOT / "_build" / target / "release/build/cmd" / package
-    if target == "js":
-        return ["node", str(folder / f"{package}.js")]
-    for suffix in (".exe", ""):
-        file = folder / (package + suffix)
-        if file.is_file():
-            return [str(file)]
-    raise FileNotFoundError(f"Missing compiled {package} in {folder}")
+from benchmark import artifact, extract_route
 
 
 def load(path):

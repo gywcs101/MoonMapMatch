@@ -12,6 +12,17 @@ import time
 from fixtures import CACHE, ROOT
 
 
+def artifact(package, target):
+    folder = ROOT / "_build" / target / "release/build/cmd" / package
+    if target == "js":
+        return ["node", str(folder / f"{package}.js")]
+    for suffix in (".exe", ""):
+        file = folder / (package + suffix)
+        if file.is_file():
+            return [str(file)]
+    raise FileNotFoundError(f"Missing compiled {package} in {folder}")
+
+
 def measure(command, metric_file):
     started = time.perf_counter()
     if os.name == "nt":
@@ -70,11 +81,7 @@ def main():
         raise SystemExit("Run python scripts/fixtures.py first")
     subprocess.run(["moon", "build", "--target", args.target, "--release",
                     "--warn-list=-79", "--deny-warn"], check=True, cwd=ROOT)
-    exe = ROOT / "_build" / args.target / "release/build/cmd/main"
-    if args.target == "js":
-        command = ["node", str(exe / "main.js")]
-    else:
-        command = [str(exe / ("main.exe" if os.name == "nt" else "main"))]
+    command = artifact("main", args.target)
     network = json.loads((CACHE / "seattle-network.json").read_text(encoding="utf-8"))
     truth = json.loads((CACHE / "seattle-truth.json").read_text(encoding="utf-8"))
     lon_factor = math.cos(math.radians(network["nodes"][0]["point"]["lat"]))
