@@ -1,5 +1,6 @@
 import {
   "moonbitlang/core/math",
+  "JiangBowen08/moonosm" @osm,
   "moonbitlang/core/string",
   "moonbitlang/x/time",
   "2973181701/moongpx" @gpx,

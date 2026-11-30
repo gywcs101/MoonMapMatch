@@ -1,11 +1,149 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "gywcs101/MoonMapMatch"
 
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
 // Values
+pub fn prepare_osm(Bytes) -> OsmImport raise InputError
+
+pub fn read_csv(String) -> Array[Observation] raise InputError
+
+pub fn read_gpx(String) -> Array[Observation] raise InputError
+
+pub fn read_network(String) -> Network raise
 
 // Errors
+#derive(@debug.Debug)
+pub suberror InputError {
+  InvalidInput(String)
+}
+
+#derive(@debug.Debug)
+pub suberror MatchError {
+  InvalidOptions
+  InvalidObservation(Int32)
+}
+
+#derive(@debug.Debug)
+pub suberror NetworkError {
+  InvalidNetwork(String)
+}
 
 // Types and methods
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct Coordinate {
+  lon : Double
+  lat : Double
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub(all) struct ImportIssue {
+  relation_id : String?
+  reason : String
+  affected_roads : Array[String]
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub(all) struct MatchLeg {
+  first_point : Int32
+  last_point : Int32
+  uses_time : Bool
+  roads : Array[Traversal]
+  distance_m : Double
+  constraint_unverified : Bool
+}
+
+pub(all) struct MatchOptions {
+  radius_m : Double
+  candidates : Int32
+  sigma_m : Double
+  beta_m : Double
+  gap_ms : Int64
+  speed_mps : Double
+  transition_limit_m : Double
+  search_budget : Int32
+  nearest_only : Bool
+}
+pub fn MatchOptions::default() -> Self
+
+#derive(@debug.Debug, @json.ToJson)
+pub(all) struct MatchReport {
+  version : Int32
+  points : Array[PointResult]
+  legs : Array[MatchLeg]
+}
+pub fn MatchReport::to_geojson(Self) -> @json.Json
+
+pub struct Network {
+  // private fields
+}
+pub fn Network::build(NetworkData) -> Self raise NetworkError
+pub fn Network::match_track(Self, Array[Observation], options? : MatchOptions) -> MatchReport raise MatchError
+pub fn Network::road_count(Self) -> Int32
+
+#derive(@debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct NetworkData {
+  version : Int32
+  nodes : Array[RoadNode]
+  edges : Array[RoadEdge]
+  turns : Array[TurnRule]
+  uncertain_edges : Array[String]
+}
+
+#derive(@debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct Observation {
+  point : Coordinate
+  time_ms : Int64?
+  segment : Int32
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub(all) struct OsmImport {
+  network : NetworkData
+  issues : Array[ImportIssue]
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub(all) struct PointResult {
+  observation : Observation
+  road_id : String?
+  snapped : Coordinate?
+  distance_m : Double?
+  status : String
+  reason : String?
+}
+
+#derive(@debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct RoadEdge {
+  id : String
+  from : String
+  to : String
+  shape : Array[Coordinate]
+}
+
+#derive(@debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct RoadNode {
+  id : String
+  point : Coordinate
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub(all) struct Traversal {
+  road_id : String
+  start_m : Double
+  end_m : Double
+  shape : Array[Coordinate]
+  constraint_unverified : Bool
+}
+
+#derive(@debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct TurnRule {
+  kind : String
+  edges : Array[String]
+}
 
 // Type aliases
 

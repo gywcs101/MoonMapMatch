@@ -16,8 +16,7 @@ suberror UsageError {
 }
 
 ///|
-let usage : String =
-  "MoonMapMatch\n  match --roads network.json --track trip.gpx --out DIR [--nearest]"
+let usage : String = "MoonMapMatch\n  match --roads network.json --track trip.gpx --out DIR [--nearest]"
 
 ///|
 fn main {
@@ -55,14 +54,19 @@ fn run(args : Array[String]) -> Unit raise {
       continue
     }
     guard (flag == "--roads" || flag == "--track" || flag == "--out") &&
-          !flags.contains(flag) && i + 1 < args.length() else {
+      !flags.contains(flag) &&
+      i + 1 < args.length() else {
       raise UsageError("invalid argument: " + flag + "\n" + usage)
     }
     flags[flag] = args[i + 1]
     i += 2
   }
-  guard flags.get("--roads") is Some(roads) && flags.get("--track") is Some(track) &&
-        flags.get("--out") is Some(out) && out != "" else { raise UsageError(usage) }
+  guard flags.get("--roads") is Some(roads) &&
+    flags.get("--track") is Some(track) &&
+    flags.get("--out") is Some(out) &&
+    out != "" else {
+    raise UsageError(usage)
+  }
   let network = @matchlib.read_network(@fs.read_file_to_string(roads))
   let input = @fs.read_file_to_string(track)
   let observations = if track.to_lower().has_suffix(".gpx") {
@@ -72,16 +76,22 @@ fn run(args : Array[String]) -> Unit raise {
   } else {
     raise UsageError("trajectory extension must be .gpx or .csv")
   }
-  let options = { ..@matchlib.MatchOptions::default(), nearest_only: nearest }
+  let options = { ..@matchlib.MatchOptions::default(), nearest_only: nearest, }
   let result = network.match_track(observations, options~)
-  if !@fs.path_exists(out) { @fs.create_dir(out) }
-  guard @fs.is_dir(out) else { raise UsageError("output path is not a directory: " + out) }
+  if !@fs.path_exists(out) {
+    @fs.create_dir(out)
+  }
+  guard @fs.is_dir(out) else {
+    raise UsageError("output path is not a directory: " + out)
+  }
   let report = out + "/report.json"
   let geometry = out + "/matched.geojson"
   guard !@fs.path_exists(report) && !@fs.path_exists(geometry) else {
     raise UsageError("output files already exist: " + out)
   }
-  @fs.write_string_to_file(report, result.to_json().stringify())
+  @fs.write_string_to_file(report, ToJson::to_json(result).stringify())
   @fs.write_string_to_file(geometry, result.to_geojson().stringify())
-  println("Processed \{result.points.length()} points and wrote \{result.legs.length()} matched legs")
+  println(
+    "Processed \{result.points.length()} points and wrote \{result.legs.length()} matched legs",
+  )
 }

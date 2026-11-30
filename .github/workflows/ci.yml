@@ -1,15 +1,28 @@
 name: CI
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   native:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
       - uses: hustcer/setup-moonbit@v1
         with:
-          version: 0.1.20261104
-      - run: moon check --target native --deny-warn
-      - run: moon test --target native --deny-warn
+          version: latest
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: moon update
+      - run: moon version --all
+      - run: moon check --target native --warn-list=-79 --deny-warn
+      - run: moon test --target native --warn-list=-79 --deny-warn
+      - run: moon build --target native --release --warn-list=-79 --deny-warn
+      - run: python scripts/check_demo.py --target native
+      - run: moon fmt --check

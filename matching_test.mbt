@@ -1,40 +1,59 @@
 ///|
-fn pt(lon : Double, lat : Double) -> @moonmapmatch.Coordinate {
-  { lon, lat }
+fn pt(lon : Double, lat : Double) -> @MoonMapMatch.Coordinate {
+  { lon, lat, }
 }
 
 ///|
-fn sample(lon : Double, lat : Double, timestamp : Int64?, segment : Int) -> @moonmapmatch.Observation {
-  { point: pt(lon, lat), time_ms: timestamp, segment }
+fn sample(
+  lon : Double,
+  lat : Double,
+  timestamp : Int64?,
+  segment : Int32,
+) -> @MoonMapMatch.Observation {
+  { point: pt(lon, lat), time_ms: timestamp, segment, }
 }
 
 ///|
-fn small_network(turns : Array[@moonmapmatch.TurnRule]) -> @moonmapmatch.Network raise {
+fn small_network(
+  turns : Array[@MoonMapMatch.TurnRule],
+) -> @MoonMapMatch.Network raise {
   let a = pt(0.0, 0.0)
   let b = pt(0.001, 0.0)
   let c = pt(0.002, 0.0)
   let d = pt(0.003, 0.0)
   let e = pt(0.002, 0.001)
-  @moonmapmatch.Network::build({
+  @MoonMapMatch.Network::build({
     version: 1,
-    nodes: [{ id: "a", point: a }, { id: "b", point: b }, { id: "c", point: c },
-      { id: "d", point: d }, { id: "e", point: e }],
-    edges: [{ id: "a+", from: "a", to: "b", shape: [a,b] },
-      { id: "b+", from: "b", to: "c", shape: [b,c] },
-      { id: "c+", from: "c", to: "d", shape: [c,d] },
-      { id: "spur", from: "c", to: "e", shape: [c,e] }],
-    turns, uncertain_edges: [],
+    nodes: [
+      { id: "a", point: a, },
+      { id: "b", point: b, },
+      { id: "c", point: c, },
+      { id: "d", point: d, },
+      { id: "e", point: e, },
+    ],
+    edges: [
+      { id: "a+", from: "a", to: "b", shape: [a, b], },
+      { id: "b+", from: "b", to: "c", shape: [b, c], },
+      { id: "c+", from: "c", to: "d", shape: [c, d], },
+      { id: "spur", from: "c", to: "e", shape: [c, e], },
+    ],
+    turns,
+    uncertain_edges: [],
   })
 }
 
 ///|
 test "partial first and last roads and missing times" {
   let graph = small_network([])
-  let opts = { ..@moonmapmatch.MatchOptions::default(), radius_m: 8.0 }
-  let result = graph.match_track([
-    sample(0.0005, 0.0, Some(0L), 0), sample(0.0015, 0.0, Some(10000L), 0),
-    sample(0.0025, 0.0, None, 0),
-  ], options=opts)
+  let opts = { ..@MoonMapMatch.MatchOptions::default(), radius_m: 8.0, }
+  let result = graph.match_track(
+    [
+      sample(0.0005, 0.0, Some(0L), 0),
+      sample(0.0015, 0.0, Some(10000L), 0),
+      sample(0.0025, 0.0, None, 0),
+    ],
+    options=opts,
+  )
   assert_eq(result.legs.length(), 2)
   assert_true(result.legs[0].uses_time)
   assert_false(result.legs[1].uses_time)
@@ -44,26 +63,32 @@ test "partial first and last roads and missing times" {
 
 ///|
 test "forbidden turn survives an observation in the middle of the via road" {
-  let graph = small_network([{ kind: "no", edges: ["a+", "b+", "c+"] }])
-  let opts = { ..@moonmapmatch.MatchOptions::default(), radius_m: 8.0 }
-  let report = graph.match_track([
-    sample(0.0005, 0.0, None, 0),
-    sample(0.0015, 0.0, None, 0),
-    sample(0.0025, 0.0, None, 0),
-  ], options=opts)
+  let graph = small_network([{ kind: "no", edges: ["a+", "b+", "c+"], }])
+  let opts = { ..@MoonMapMatch.MatchOptions::default(), radius_m: 8.0, }
+  let report = graph.match_track(
+    [
+      sample(0.0005, 0.0, None, 0),
+      sample(0.0015, 0.0, None, 0),
+      sample(0.0025, 0.0, None, 0),
+    ],
+    options=opts,
+  )
   assert_eq(report.legs.length(), 1)
   assert_eq(report.points[2].reason, Some("no_connection"))
 }
 
 ///|
 test "only turn forbids exiting the required continuation" {
-  let graph = small_network([{ kind: "only", edges: ["a+", "b+", "c+"] }])
-  let opts = { ..@moonmapmatch.MatchOptions::default(), radius_m: 8.0 }
-  let report = graph.match_track([
-    sample(0.0005, 0.0, None, 0),
-    sample(0.0015, 0.0, None, 0),
-    sample(0.002, 0.0005, None, 0),
-  ], options=opts)
+  let graph = small_network([{ kind: "only", edges: ["a+", "b+", "c+"], }])
+  let opts = { ..@MoonMapMatch.MatchOptions::default(), radius_m: 8.0, }
+  let report = graph.match_track(
+    [
+      sample(0.0005, 0.0, None, 0),
+      sample(0.0015, 0.0, None, 0),
+      sample(0.002, 0.0005, None, 0),
+    ],
+    options=opts,
+  )
   assert_eq(report.legs.length(), 1)
   assert_eq(report.points[2].reason, Some("no_connection"))
 }
@@ -71,11 +96,11 @@ test "only turn forbids exiting the required continuation" {
 ///|
 test "reverse progress on a one-way road cannot be treated as a forward span" {
   let graph = small_network([])
-  let opts = { ..@moonmapmatch.MatchOptions::default(), radius_m: 8.0 }
-  let report = graph.match_track([
-    sample(0.00075, 0.0, None, 0),
-    sample(0.00025, 0.0, None, 0),
-  ], options=opts)
+  let opts = { ..@MoonMapMatch.MatchOptions::default(), radius_m: 8.0, }
+  let report = graph.match_track(
+    [sample(0.00075, 0.0, None, 0), sample(0.00025, 0.0, None, 0)],
+    options=opts,
+  )
   assert_true(report.legs.is_empty())
   assert_eq(report.points[1].reason, Some("no_connection"))
 }
@@ -83,23 +108,30 @@ test "reverse progress on a one-way road cannot be treated as a forward span" {
 ///|
 test "gaps, segment boundaries and stray samples remain visible" {
   let graph = small_network([])
-  let opts = { ..@moonmapmatch.MatchOptions::default(), radius_m: 8.0 }
-  let report = graph.match_track([
-    sample(0.0001, 0.0, Some(0L), 0),
-    sample(0.0002, 0.0, Some(150000L), 0),
-    sample(0.0003, 0.0, None, 1),
-    sample(0.0004, 0.03, None, 1),
-    sample(0.0005, 0.0, None, 1),
-  ], options=opts)
+  let opts = { ..@MoonMapMatch.MatchOptions::default(), radius_m: 8.0, }
+  let report = graph.match_track(
+    [
+      sample(0.0001, 0.0, Some(0L), 0),
+      sample(0.0002, 0.0, Some(150000L), 0),
+      sample(0.0003, 0.0, None, 1),
+      sample(0.0004, 0.03, None, 1),
+      sample(0.0005, 0.0, None, 1),
+    ],
+    options=opts,
+  )
   assert_true(report.legs.is_empty())
   assert_eq(report.points.map(p => p.reason), [
-    None, Some("time_gap"), Some("segment_boundary"), Some("no_candidate"), Some("after_unmatched"),
+    None,
+    Some("time_gap"),
+    Some("segment_boundary"),
+    Some("no_candidate"),
+    Some("after_unmatched"),
   ])
 }
 
 ///|
 test "CSV accepts quoted fields, timezones, and missing times" {
-  let track = @moonmapmatch.read_csv(
+  let track = @MoonMapMatch.read_csv(
     "longitude,latitude,time,segment\r\n\"1.2\",3,1970-01-01T08:00:00.125+08:00,\"甲,乙\"\r\n1.3,3,,丙",
   )
   assert_eq(track[0].time_ms, Some(125L))
