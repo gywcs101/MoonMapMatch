@@ -26,3 +26,8 @@ jobs:
       - run: moon build --target native --release --warn-list=-79 --deny-warn
       - run: python scripts/check_demo.py --target native
       - run: moon fmt --check
+      - if: runner.os == 'Linux'
+        run: |
+          python scripts/fixtures.py
+          python scripts/check_demo.py --target native --seattle
+          python scripts/benchmark.py --target native

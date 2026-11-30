@@ -106,6 +106,45 @@ test "reverse progress on a one-way road cannot be treated as a forward span" {
 }
 
 ///|
+test "a drifting sample does not switch to an unconnected parallel road" {
+  let a = pt(0.0, 0.0)
+  let b = pt(0.002, 0.0)
+  let c = pt(0.0, 0.00018)
+  let d = pt(0.002, 0.00018)
+  let graph = @MoonMapMatch.Network::build({
+    version: 1,
+    nodes: [
+      { id: "a", point: a, },
+      { id: "b", point: b, },
+      { id: "c", point: c, },
+      { id: "d", point: d, },
+    ],
+    edges: [
+      { id: "main", from: "a", to: "b", shape: [a, b], },
+      { id: "parallel", from: "c", to: "d", shape: [c, d], },
+    ],
+    turns: [],
+    uncertain_edges: [],
+  })
+  let samples = [
+    sample(0.0002, 0.0, None, 0),
+    sample(0.001, 0.00016, None, 0),
+    sample(0.0018, 0.0, None, 0),
+  ]
+  let result = graph.match_track(samples)
+  assert_eq(result.legs.length(), 2)
+  assert_eq(result.points.map(p => p.road_id), [
+    Some("main"),
+    Some("main"),
+    Some("main"),
+  ])
+  let nearest = { ..@MoonMapMatch.MatchOptions::default(), nearest_only: true, }
+  let baseline = graph.match_track(samples, options=nearest)
+  assert_eq(baseline.points[1].road_id, Some("parallel"))
+  assert_true(baseline.legs.is_empty())
+}
+
+///|
 test "gaps, segment boundaries and stray samples remain visible" {
   let graph = small_network([])
   let opts = { ..@MoonMapMatch.MatchOptions::default(), radius_m: 8.0, }

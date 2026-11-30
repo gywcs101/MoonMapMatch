@@ -1,9 +1,11 @@
 """Check normal CLI output, gap semantics and the OSM preparation command."""
 import argparse
+from datetime import datetime
 import json
 from pathlib import Path
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 from fixtures import CACHE, ROOT, fetch
 from benchmark import extract_route
@@ -75,11 +77,21 @@ def check_monaco(prep, matcher, directory):
     invoke(prep, source, graph, log)
     n = load(graph)
     info = load(log)
-    assert len(n["edges"]) == info["road_count"] and info["road_count"] > 5000
-    assert len(n["turns"]) == info["turn_count"] and info["turn_count"] > 20
-    assert all(r["kind"] in {"no", "only"} and len(r["edges"]) >= 2 for r in n["turns"])
+    assert len(n["edges"]) == info["road_count"] == 8353
+    assert len(n["turns"]) == info["turn_count"] == 40
+    assert {r["kind"] for r in n["turns"]} == {"no", "only"}
+    assert all(len(r["edges"]) >= 2 for r in n["turns"])
+    assert any(issue.get("relation_id") == "3410832" and
+               set(issue["affected_roads"]) <= set(n["uncertain_edges"])
+               for issue in info["issues"])
+    graph_repeat = directory / "monaco-repeat.json"
+    log_repeat = directory / "monaco-repeat-import.json"
+    invoke(prep, source, graph_repeat, log_repeat)
+    assert graph.read_bytes() == graph_repeat.read_bytes()
+    assert log.read_bytes() == log_repeat.read_bytes()
     # This check exercises exact points on a terminal portion of an imported directed road.
     edge = next(e for e in n["edges"] if e["id"] == MONACO_EDGE)
+    assert all(e["id"] != MONACO_EDGE[:-1] + "-" for e in n["edges"])
     a, b = edge["shape"]
     track = directory / "monaco.csv"
     def interpolate(t):
@@ -95,6 +107,24 @@ def check_monaco(prep, matcher, directory):
 MONACO_EDGE = "944079968/2+"
 
 
+def validate_mixed_observations(track, result):
+    namespace = {"g": "http://www.topografix.com/GPX/1/1"}
+    expected = []
+    root = ET.parse(track)
+    for segment, track_segment in enumerate(root.findall(".//g:trkseg", namespace)):
+        for sample in track_segment.findall("g:trkpt", namespace):
+            stamp = sample.findtext("g:time", namespaces=namespace)
+            time_ms = round(datetime.fromisoformat(stamp).timestamp() * 1000) if stamp else None
+            expected.append((float(sample.attrib["lon"]), float(sample.attrib["lat"]), time_ms, segment))
+    actual = []
+    for point in result["points"]:
+        observation = point["observation"]
+        stamp = observation.get("time_ms")
+        actual.append((observation["point"]["lon"], observation["point"]["lat"],
+                       int(stamp) if stamp is not None else None, observation["segment"]))
+    assert actual == expected
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", choices=("js", "native"), default="native")
@@ -108,19 +138,22 @@ def main():
     outcome = folder / "mixed"
     invoke(matcher, "match", "--roads", roads, "--track", track, "--out", outcome)
     report = validate_report(outcome)
+    validate_mixed_observations(track, report)
     assert [point.get("reason") for point in report["points"]] == [
         None, None, None, "no_candidate", "after_unmatched", "time_gap", "segment_boundary"]
     assert [(leg["first_point"], leg["last_point"], leg["uses_time"]) for leg in report["legs"]] == [
         (0, 1, True), (1, 2, False)]
     if args.seattle:
         output = folder / "seattle-mixed"
+        track = CACHE / "seattle-mixed.gpx"
         invoke(matcher, "match", "--roads", CACHE / "seattle-network.json",
-               "--track", CACHE / "seattle-mixed.gpx", "--out", output)
+               "--track", track, "--out", output)
         real = validate_report(output)
         assert len(real["points"]) == 80
-        assert {"time_gap", "no_candidate", "segment_boundary"} <= {
-            p.get("reason") for p in real["points"]}
-        assert any(not leg["uses_time"] for leg in real["legs"])
+        validate_mixed_observations(track, real)
+        assert {index: p["reason"] for index, p in enumerate(real["points"]) if p.get("reason")} == {
+            23: "no_candidate", 24: "after_unmatched", 40: "segment_boundary", 62: "time_gap"}
+        assert {leg["last_point"] for leg in real["legs"] if not leg["uses_time"]} == {11, 12, 13}
     check_monaco(prep, matcher, folder)
     print(folder)
 
