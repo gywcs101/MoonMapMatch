@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MoonMapMatch 轨迹对照</title>
+<link rel="stylesheet" href="viewer.css">
+<script src="viewer.js" defer></script>
+</head>
+<body>
+<header><h1>MoonMapMatch</h1><p>离线轨迹对照</p></header>
+<main>
+  <section class="workspace" aria-label="轨迹视图">
+    <div class="controls">
+      <label>匹配报告 <input id="report" type="file" accept=".json,application/json"></label>
+      <label>匹配线路 <input id="geojson" type="file" accept=".geojson,.json,application/json"></label>
+    </div>
+    <p id="status" role="status">同时选择 CLI 生成的 report.json 和 matched.geojson。</p>
+    <div class="legend"><span class="raw">● 原始点</span><span class="match">━ 匹配路线</span><span class="gap">● 未匹配／断点</span><span class="uncertain">┄ 通行约束待核实</span></div>
+    <svg id="map" viewBox="0 0 1000 600" aria-label="原始 GPS 点和匹配道路"></svg>
+  </section>
+  <aside>
+    <h2>核对观察点</h2>
+    <div class="point-control">
+      <label for="observation">点序号</label>
+      <input id="observation" type="number" min="1" value="1" disabled>
+      <button id="next-gap" disabled>下一个断点</button>
+    </div>
+    <dl id="details"></dl>
+    <p class="foot">视图使用本地坐标绘制。路线末端的箭头表示行驶方向。</p>
+  </aside>
+</main>
+</body>
+</html>

@@ -1,0 +1,5 @@
+import {
+  "gywcs101/MoonMapMatch" @matchlib,
+}
+
+pkgtype(kind: "executable")
