@@ -78,6 +78,7 @@ pub struct Network {
   priv rules : Array[Rule]
   priv rule_starts : Map[Int32, Array[Int32]]
   priv rule_interiors : Array[Bool]
+  priv scheduled : Map[Int32, Array[ScheduledExit]]
 }
 
 ///|
@@ -123,7 +124,10 @@ fn cell(value : Double) -> Int32 {
 }
 
 ///|
-pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
+pub fn Network::build(
+  data : NetworkData,
+  timed_turns~ : Array[ScheduledTurn] = [],
+) -> Network raise NetworkError {
   guard data.version == 1 else {
     raise InvalidNetwork("unsupported network version")
   }
@@ -220,7 +224,23 @@ pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
   let rules : Array[Rule] = []
   let rule_starts : Map[Int32, Array[Int32]] = Map([])
   let rule_interiors = Array::make(edges.length(), false)
-  for rule in data.turns {
+  let replaced : Map[Int32, Bool] = Map([])
+  for timed in timed_turns {
+    if timed.static_rule_index is Some(index) {
+      guard !timed.active_during &&
+        !replaced.contains(index) &&
+        data.turns.get(index) is Some(base) &&
+        base.kind == timed.rule.kind &&
+        base.edges == timed.rule.edges else {
+        raise InvalidNetwork("invalid fallback for scheduled turn")
+      }
+      replaced[index] = true
+    }
+  }
+  for source_index, rule in data.turns {
+    if replaced.contains(source_index) {
+      continue
+    }
     guard (rule.kind == "no" || rule.kind == "only") && rule.edges.length() >= 2 else {
       raise InvalidNetwork("invalid turn rule")
     }
@@ -246,6 +266,28 @@ pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
       None => rule_starts[path[0]] = [index]
     }
   }
+  let scheduled : Map[Int32, Array[ScheduledExit]] = Map([])
+  for timed in timed_turns {
+    let rule = timed.rule
+    guard timed.window.valid() &&
+      (rule.kind == "no" || rule.kind == "only") &&
+      rule.edges is [a, b] &&
+      edge_ids.get(a) is Some(from) &&
+      edge_ids.get(b) is Some(to) &&
+      edges[from].to == edges[to].from else {
+      raise InvalidNetwork("invalid scheduled node turn")
+    }
+    let exit = {
+      edge: to,
+      only: rule.kind == "only",
+      window: timed.window,
+      active_during: timed.active_during,
+    }
+    match scheduled.get(from) {
+      Some(exits) => exits.push(exit)
+      None => scheduled[from] = [exit]
+    }
+  }
   {
     origin,
     lon_scale,
@@ -256,6 +298,7 @@ pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
     rules,
     rule_starts,
     rule_interiors,
+    scheduled,
   }
 }
 

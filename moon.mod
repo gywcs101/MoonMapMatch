@@ -18,4 +18,5 @@ import {
   "moonbitlang/x@0.5.7",
   "2973181701/moongpx@0.1.0",
   "JiangBowen08/moonosm@0.1.3",
+  "Milky2018/xml@0.4.1",
 }

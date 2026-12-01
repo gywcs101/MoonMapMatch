@@ -79,13 +79,14 @@ pub(all) struct MatchReport {
   points : Array[PointResult]
   legs : Array[MatchLeg]
 }
+pub fn MatchReport::observations_geojson(Self, source_records? : Array[Int32]) -> @json.Json
 pub fn MatchReport::to_geojson(Self) -> @json.Json
 
 pub struct Network {
   // private fields
 }
-pub fn Network::build(NetworkData) -> Self raise NetworkError
-pub fn Network::match_track(Self, Array[Observation], options? : MatchOptions) -> MatchReport raise MatchError
+pub fn Network::build(NetworkData, timed_turns? : Array[ScheduledTurn]) -> Self raise NetworkError
+pub fn Network::match_track(Self, Array[Observation], options? : MatchOptions, utc_offset_minutes? : Int32) -> MatchReport raise MatchError
 pub fn Network::road_count(Self) -> Int32
 
 #derive(@debug.Debug, @json.FromJson, @json.ToJson)
@@ -108,7 +109,9 @@ pub(all) struct Observation {
 pub(all) struct OsmImport {
   network : NetworkData
   issues : Array[ImportIssue]
+  timed_turns : Array[ScheduledTurn]
 }
+pub fn OsmImport::network_json(Self) -> @json.Json
 
 #derive(@debug.Debug, @json.ToJson)
 pub(all) struct PointResult {
@@ -132,6 +135,14 @@ pub(all) struct RoadEdge {
 pub(all) struct RoadNode {
   id : String
   point : Coordinate
+}
+
+#derive(@debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct ScheduledTurn {
+  rule : TurnRule
+  window : WeekWindow
+  active_during : Bool
+  static_rule_index : Int32?
 }
 
 pub(all) struct TrackInput {
@@ -165,6 +176,13 @@ pub(all) struct TurnRule {
 pub(all) enum UnixTimeUnit {
   Milliseconds
   Seconds
+}
+
+#derive(@debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct WeekWindow {
+  weekdays : Array[Int32]
+  start_minute : Int32
+  end_minute : Int32
 }
 
 // Type aliases

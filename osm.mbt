@@ -11,6 +11,16 @@ pub(all) struct ImportIssue {
 pub(all) struct OsmImport {
   network : NetworkData
   issues : Array[ImportIssue]
+  timed_turns : Array[ScheduledTurn]
+}
+
+///|
+pub fn OsmImport::network_json(self : OsmImport) -> Json {
+  let json = ToJson::to_json(self.network)
+  if json is Object(fields) && !self.timed_turns.is_empty() {
+    fields["timed_turns"] = ToJson::to_json(self.timed_turns)
+  }
+  json
 }
 
 ///|
@@ -453,6 +463,7 @@ pub fn prepare_osm(
     }
   }
   let turns : Array[TurnRule] = []
+  let timed_turns : Array[ScheduledTurn] = []
   for node, incoming in barrier_incoming {
     for approach in incoming {
       for exit in index.outgoing.get(node).unwrap_or([]) {
@@ -488,16 +499,21 @@ pub fn prepare_osm(
       }) {
       continue
     }
-    let kind = first_tag(tags, [
+    let keys = [
       "restriction:motorcar", "restriction:motor_vehicle", "restriction:vehicle",
       "restriction",
-    ]).unwrap_or("")
-    let conditional = [
-        "restriction:conditional", "restriction:motorcar:conditional", "restriction:motor_vehicle:conditional",
-        "restriction:vehicle:conditional",
-      ]
-      .iter()
-      .any(k => tags.contains(k))
+    ]
+    let base_key = keys.filter(key => tags.contains(key)).get(0)
+    let conditional_keys = keys.filter(key => {
+      tags.contains(key + ":conditional")
+    })
+    let kind = base_key.bind(key => tags.get(key)).unwrap_or("")
+    let condition = conditional_keys
+      .get(0)
+      .bind(key => tags.get(key + ":conditional"))
+    let conditional = condition is Some(_)
+    let single_scope = conditional_keys.length() == 1 &&
+      (base_key is None || base_key == conditional_keys.get(0))
     if kind == "" &&
       !conditional &&
       tags.keys().any(k => k.has_prefix("restriction:")) {
@@ -507,6 +523,55 @@ pub fn prepare_osm(
       "conditional turn restriction"
     } else {
       "unresolved static turn restriction"
+    }
+    if single_scope &&
+      condition is Some(value) &&
+      parse_turn_condition(value) is Some((during, window)) &&
+      (
+        kind == "" ||
+        kind == "none" ||
+        kind.has_prefix("no_") ||
+        kind.has_prefix("only_")
+      ) &&
+      (
+        during == "none" ||
+        during.has_prefix("no_") ||
+        during.has_prefix("only_")
+      ) {
+      let base = if kind == "" || kind == "none" {
+        Some([])
+      } else {
+        index.decode_turn(members, kind)
+      }
+      let conditional_rules = if during == "none" {
+        Some([])
+      } else {
+        index.decode_turn(members, during)
+      }
+      if base is Some(normal) &&
+        conditional_rules is Some(active) &&
+        normal.iter().all(rule => rule.edges.length() == 2) &&
+        active.iter().all(rule => rule.edges.length() == 2) {
+        for rule in normal {
+          let static_rule_index = Some(turns.length())
+          turns.push(rule)
+          timed_turns.push({
+            rule,
+            window,
+            active_during: false,
+            static_rule_index,
+          })
+        }
+        timed_turns.append(
+          active.map(rule => {
+            rule,
+            window,
+            active_during: true,
+            static_rule_index: None,
+          }),
+        )
+        continue
+      }
     }
     if kind.has_prefix("no_") || kind.has_prefix("only_") {
       match index.decode_turn(members, kind) {
@@ -551,5 +616,5 @@ pub fn prepare_osm(
     turns,
     uncertain_edges: uncertain.keys().to_array(),
   }
-  { network, issues, }
+  { network, issues, timed_turns, }
 }

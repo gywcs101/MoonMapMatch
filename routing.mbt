@@ -10,6 +10,7 @@ priv struct Connection {
   length : Double
   turns : TurnState
   spans : Array[RoadSpan]
+  time_uncertain : Bool
 }
 
 ///|
@@ -18,6 +19,7 @@ priv struct SearchNode {
   turns : TurnState
   length : Double
   parent : Int32
+  time_uncertain : Bool
 }
 
 ///|
@@ -28,6 +30,7 @@ fn Network::connections(
   targets : Array[Candidate],
   limit : Double,
   budget : Int32,
+  clock : TurnClock,
 ) -> (Array[Map[String, Connection]], Bool) {
   let results : Array[Map[String, Connection]] = Array::makei(
     targets.length(),
@@ -53,6 +56,7 @@ fn Network::connections(
         length: target.offset - start.offset,
         turns: initial,
         spans: [{ edge: start.edge, start: start.offset, end: target.offset, }],
+        time_uncertain: false,
       }
       found += 1
     }
@@ -63,6 +67,7 @@ fn Network::connections(
       turns: initial,
       length: road.length - start.offset,
       parent: -1,
+      time_uncertain: false,
     },
   ]
   let root_key = (start.edge, initial.key)
@@ -91,6 +96,9 @@ fn Network::connections(
     visited += 1
     for next in self.outgoing[self.edges[node.edge].to] {
       guard self.enter_edge(node.turns, next) is Some(turns) else { continue }
+      let (allowed, unknown) = self.scheduled_exit(node.edge, next, clock)
+      guard allowed else { continue }
+      let time_uncertain = node.time_uncertain || unknown
       if by_edge.get(next) is Some(indices) {
         for target_index in indices {
           let target = targets[target_index]
@@ -123,7 +131,7 @@ fn Network::connections(
             parent = step.parent
           }
           spans.rev_in_place()
-          entries[turns.key] = { length, turns, spans, }
+          entries[turns.key] = { length, turns, spans, time_uncertain, }
         }
       }
       let length = node.length + self.edges[next].length
@@ -136,7 +144,7 @@ fn Network::connections(
       }
       costs[key] = length
       queue.push((-length, nodes.length()))
-      nodes.push({ edge: next, turns, length, parent: index, })
+      nodes.push({ edge: next, turns, length, parent: index, time_uncertain, })
     }
   }
   (results, exhausted)

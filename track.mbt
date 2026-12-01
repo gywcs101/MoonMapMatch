@@ -66,21 +66,106 @@ fn read_timestamp(input : String, place : String) -> Int64? raise InputError {
 }
 
 ///|
+fn recover_gpx_coordinates(
+  input : String,
+  errors : Array[@gpx.Diagnostic],
+) -> (@gpx.Gpx, Map[Int32, TrackIssue]) raise InputError {
+  let message = @gpx.format_diagnostics(errors)
+  let events = @xml.Reader::from_string(input).read_events_until_eof() catch {
+    _ => raise InvalidInput(message)
+  }
+  let stack : Array[String] = []
+  let bad : Map[Int32, TrackIssue] = Map([])
+  let output = StringBuilder()
+  let mut record = 0
+  let mut last = 0
+  let mut skip_start : Int32? = None
+  fn replace(start : Int32, end : Int32) {
+    output.write_view(input[last:start])
+    output.write_string("<trkpt lat=\"0\" lon=\"0\"/>")
+    last = end
+  }
+  for event in events {
+    if event.kind is End(_) {
+      if stack.length() == 4 && skip_start is Some(start) {
+        replace(start, event.span.end.offset)
+        skip_start = None
+      }
+      ignore(stack.pop())
+      continue
+    }
+    let (element, container) = match event.kind {
+      Start(element) => (element, true)
+      Empty(element) => (element, false)
+      _ => continue
+    }
+    if stack is ["gpx", "trk", "trkseg"] && element.name == "trkpt" {
+      record += 1
+      let mut lon = ""
+      let mut lat = ""
+      for attribute in element.attributes {
+        if attribute.name == "lon" {
+          lon = attribute.value
+        } else if attribute.name == "lat" {
+          lat = attribute.value
+        }
+      }
+      let valid = try {
+        let point : Coordinate = {
+          lon: @string.parse_double(lon[:]),
+          lat: @string.parse_double(lat[:]),
+        }
+        point.valid()
+      } catch {
+        _ => false
+      }
+      if !valid {
+        bad[record] = {
+          record,
+          reason: "invalid GPX coordinate at line \{event.span.start.line}",
+          values: [lon, lat],
+        }
+        if container {
+          skip_start = Some(event.span.start.offset)
+        } else {
+          replace(event.span.start.offset, event.span.end.offset)
+        }
+      }
+    }
+    if container {
+      stack.push(element.name)
+    }
+  }
+  guard !bad.is_empty() else { raise InvalidInput(message) }
+  output.write_view(input[last:])
+  match @gpx.parse_gpx_any(output.to_string()) {
+    Ok(gpx) => (gpx, bad)
+    Err(_) => raise InvalidInput(message)
+  }
+}
+
+///|
 /// Read recorded tracks from GPX 1.0 or 1.1. Times without a usable UTC offset
 /// remain available in the diagnostics and do not constrain the affected legs.
 pub fn read_gpx_report(input : String) -> TrackInput raise InputError {
-  let document = match @gpx.parse_gpx_any(input) {
-    Ok(value) => value
-    Err(errors) => raise InvalidInput(@gpx.format_diagnostics(errors))
+  let (document, bad) = match @gpx.parse_gpx_any(input) {
+    Ok(value) => (value, Map([]))
+    Err(errors) => recover_gpx_coordinates(input, errors)
   }
   let observations : Array[Observation] = []
   let source_records : Array[Int32] = []
   let issues : Array[TrackIssue] = []
   let mut number = 0
+  let mut record = 0
   for track in document.tracks {
     for segment in track.segments {
       for point in segment.points {
-        let record = observations.length() + 1
+        record += 1
+        if bad.get(record) is Some(issue) {
+          issues.push(issue)
+          number += 1
+          continue
+        }
         let time_ms = match point.time {
           Some(value) =>
             read_timestamp(value, "") catch {
@@ -105,7 +190,7 @@ pub fn read_gpx_report(input : String) -> TrackInput raise InputError {
       number += 1
     }
   }
-  guard !observations.is_empty() else {
+  guard !observations.is_empty() || !issues.is_empty() else {
     raise InvalidInput("GPX has no track points")
   }
   { observations, source_records, issues, }

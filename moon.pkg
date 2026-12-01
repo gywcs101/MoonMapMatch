@@ -4,6 +4,7 @@ import {
   "moonbitlang/core/string",
   "moonbitlang/x/time",
   "2973181701/moongpx" @gpx,
+  "Milky2018/xml",
   "moonbitlang/core/json",
   "moonbitlang/core/priority_queue" @queue,
 }

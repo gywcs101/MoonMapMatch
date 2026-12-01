@@ -16,7 +16,7 @@ suberror UsageError {
 }
 
 ///|
-let usage : String = "MoonMapMatch\n  match --roads network.json --track trip.gpx --out DIR [--time-unit ms|s] [--radius-m N] [--transition-limit-m N] [--search-budget N] [--nearest]"
+let usage : String = "MoonMapMatch\n  match --roads network.json --track trip.gpx --out DIR [--time-unit ms|s] [--utc-offset-minutes N] [--radius-m N] [--transition-limit-m N] [--search-budget N] [--nearest]"
 
 ///|
 fn[T : @string.FromStr] number_flag(
@@ -75,7 +75,8 @@ fn run(args : Array[String]) -> Unit raise {
         flag == "--time-unit" ||
         flag == "--radius-m" ||
         flag == "--transition-limit-m" ||
-        flag == "--search-budget"
+        flag == "--search-budget" ||
+        flag == "--utc-offset-minutes"
       ) &&
       !flags.contains(flag) &&
       i + 1 < args.length() else {
@@ -120,7 +121,20 @@ fn run(args : Array[String]) -> Unit raise {
     ),
     search_budget: number_flag(flags, "--search-budget", defaults.search_budget),
   }
-  let result = network.match_track(readings.observations, options~)
+  let offset = if flags.contains("--utc-offset-minutes") {
+    let minutes = number_flag(flags, "--utc-offset-minutes", 0)
+    guard minutes >= -840 && minutes <= 840 else {
+      raise UsageError("--utc-offset-minutes must be between -840 and 840")
+    }
+    Some(minutes)
+  } else {
+    None
+  }
+  let result = network.match_track(
+    readings.observations,
+    options~,
+    utc_offset_minutes?=offset,
+  )
   if !@fs.path_exists(out) {
     @fs.create_dir(out)
   }
@@ -129,7 +143,10 @@ fn run(args : Array[String]) -> Unit raise {
   }
   let report = out + "/report.json"
   let geometry = out + "/matched.geojson"
-  guard !@fs.path_exists(report) && !@fs.path_exists(geometry) else {
+  let observations = out + "/observations.geojson"
+  guard !@fs.path_exists(report) &&
+    !@fs.path_exists(geometry) &&
+    !@fs.path_exists(observations) else {
     raise UsageError("output files already exist: " + out)
   }
   let report_data : Json = {
@@ -141,6 +158,12 @@ fn run(args : Array[String]) -> Unit raise {
   }
   @fs.write_string_to_file(report, report_data.stringify())
   @fs.write_string_to_file(geometry, result.to_geojson().stringify())
+  @fs.write_string_to_file(
+    observations,
+    result
+    .observations_geojson(source_records=readings.source_records)
+    .stringify(),
+  )
   println(
     "Processed \{result.points.length()} points and wrote \{result.legs.length()} matched legs",
   )

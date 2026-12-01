@@ -16,30 +16,60 @@ fn sample(
 ///|
 fn small_network(
   turns : Array[@MoonMapMatch.TurnRule],
+  timed_turns~ : Array[@MoonMapMatch.ScheduledTurn] = [],
 ) -> @MoonMapMatch.Network raise {
   let a = pt(0.0, 0.0)
   let b = pt(0.001, 0.0)
   let c = pt(0.002, 0.0)
   let d = pt(0.003, 0.0)
   let e = pt(0.002, 0.001)
-  @MoonMapMatch.Network::build({
-    version: 1,
-    nodes: [
-      { id: "a", point: a, },
-      { id: "b", point: b, },
-      { id: "c", point: c, },
-      { id: "d", point: d, },
-      { id: "e", point: e, },
-    ],
-    edges: [
-      { id: "a+", from: "a", to: "b", shape: [a, b], },
-      { id: "b+", from: "b", to: "c", shape: [b, c], },
-      { id: "c+", from: "c", to: "d", shape: [c, d], },
-      { id: "spur", from: "c", to: "e", shape: [c, e], },
-    ],
-    turns,
-    uncertain_edges: [],
-  })
+  @MoonMapMatch.Network::build(
+    {
+      version: 1,
+      nodes: [
+        { id: "a", point: a, },
+        { id: "b", point: b, },
+        { id: "c", point: c, },
+        { id: "d", point: d, },
+        { id: "e", point: e, },
+      ],
+      edges: [
+        { id: "a+", from: "a", to: "b", shape: [a, b], },
+        { id: "b+", from: "b", to: "c", shape: [b, c], },
+        { id: "c+", from: "c", to: "d", shape: [c, d], },
+        { id: "spur", from: "c", to: "e", shape: [c, e], },
+      ],
+      turns,
+      uncertain_edges: [],
+    },
+    timed_turns~,
+  )
+}
+
+///|
+test "a scheduled ban can close a normally available turn" {
+  let graph = small_network([], timed_turns=[
+    {
+      rule: { kind: "no", edges: ["a+", "b+"], },
+      window: { weekdays: [0], start_minute: 420, end_minute: 540, },
+      active_during: true,
+      static_rule_index: None,
+    },
+  ])
+  let options = { ..@MoonMapMatch.MatchOptions::default(), radius_m: 8.0, }
+  let monday = [
+    sample(0.0005, 0.0, Some(374400000L), 0),
+    sample(0.0015, 0.0, Some(374410000L), 0),
+  ]
+  let closed = graph.match_track(monday, options~, utc_offset_minutes=0)
+  assert_true(closed.legs.is_empty())
+  assert_eq(closed.points[1].reason, Some("no_connection"))
+  let outside = graph.match_track(monday, options~, utc_offset_minutes=180)
+  assert_eq(outside.legs.length(), 1)
+  assert_false(outside.legs[0].constraint_unverified)
+  let no_offset = graph.match_track(monday, options~)
+  assert_eq(no_offset.legs.length(), 1)
+  assert_true(no_offset.legs[0].constraint_unverified)
 }
 
 ///|

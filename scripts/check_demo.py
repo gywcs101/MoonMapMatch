@@ -56,6 +56,26 @@ def validate_report(path):
         assert leg["last_point"] == leg["first_point"] + 1
         assert data["points"][leg["first_point"]]["observation"]["segment"] == (
             data["points"][leg["last_point"]]["observation"]["segment"])
+    observations = load(path / "observations.geojson")
+    assert observations["type"] == "FeatureCollection"
+    features = {(f["properties"]["observation_id"], f["properties"]["kind"]): f
+                for f in observations["features"]}
+    assert len(features) == len(observations["features"])
+    expected = set()
+    for i, point in enumerate(data["points"]):
+        for kind, coordinate in [("original", point["observation"]["point"]),
+                                 ("snapped", point.get("snapped"))]:
+            if coordinate is None:
+                continue
+            expected.add((i, kind))
+            feature = features[i, kind]
+            assert feature["geometry"] == {"type": "Point",
+                                           "coordinates": [coordinate["lon"], coordinate["lat"]]}
+            props = feature["properties"]
+            assert props["source_record"] == data["source_records"][i]
+            assert props["status"] == point["status"]
+            assert props["reason"] == point.get("reason")
+    assert set(features) == expected
     return data
 
 
@@ -127,8 +147,8 @@ def check_city(prep, matcher, directory):
     invoke(prep, source, graph, log, "--max-entities", "50")
     report = load(log)
     assert report["max_entities"] == 50
-    assert any(issue.get("relation_id") == "99" and "static rule applied" in issue["reason"]
-               for issue in report["issues"])
+    assert report["scheduled_turn_count"] == 1
+    assert not any(issue.get("relation_id") == "99" for issue in report["issues"])
     network = load(graph)
     edges = {edge["id"] for edge in network["edges"]}
     assert {"12/1+", "18/1-"} <= edges
@@ -157,6 +177,35 @@ def check_city(prep, matcher, directory):
     detour = result["legs"][0]
     assert extract_route([detour]) == ["10/1+", "12/1+", "13/1+", "14/1+", "11/2+"]
     assert detour["constraint_unverified"] and detour["distance_m"] > 800
+    for name, offset, expected, uncertain in [
+        ("during", "480", ["10/1+", "11/1+", "11/2+"], False),
+        ("outside", "0", ["10/1+", "12/1+", "13/1+", "14/1+", "11/2+"], True),
+        ("boundary", "419", ["10/1+", "12/1+", "13/1+", "14/1+", "11/2+"], True),
+    ]:
+        output = directory / f"city-{name}"
+        invoke(matcher, "match", "--roads", graph, "--track", track, "--out", output,
+               "--time-unit", "s", "--radius-m", "25", "--utc-offset-minutes", offset)
+        first_leg = validate_report(output)["legs"][0]
+        assert extract_route([first_leg]) == expected, name
+        assert first_leg["constraint_unverified"] == uncertain, name
+    later = directory / "city-later.csv"
+    later.write_text(track.read_text(encoding="utf-8")
+                     .replace("1796083200", "1796112000")
+                     .replace("1796083260", "1796112060")
+                     .replace("1796083261", "1796112061")
+                     .replace("1796083263", "1796112063"), encoding="utf-8")
+    output = directory / "city-later"
+    invoke(matcher, "match", "--roads", graph, "--track", later, "--out", output,
+           "--time-unit", "s", "--radius-m", "25", "--utc-offset-minutes", "0")
+    assert extract_route([validate_report(output)["legs"][0]]) == ["10/1+", "11/1+", "11/2+"]
+    untimed = directory / "untimed.csv"
+    untimed.write_text("lon,lat\n0.0004,0\n0.0044,0\n", encoding="utf-8")
+    output = directory / "city-untimed"
+    invoke(matcher, "match", "--roads", graph, "--track", untimed, "--out", output,
+           "--radius-m", "25", "--utc-offset-minutes", "480")
+    first_leg = validate_report(output)["legs"][0]
+    assert extract_route([first_leg]) == ["10/1+", "12/1+", "13/1+", "14/1+", "11/2+"]
+    assert first_leg["constraint_unverified"] and not first_leg["uses_time"]
 
     legacy = directory / "legacy.gpx"
     legacy.write_text('<gpx version="1.0" creator="MoonMapMatch" '
@@ -169,6 +218,32 @@ def check_city(prep, matcher, directory):
     legacy_result = validate_report(output)
     assert legacy_result["input_issues"][0]["values"] == ["2026-12-01T08:00:00"]
     assert len(legacy_result["legs"]) == 1 and not legacy_result["legs"][0]["uses_time"]
+
+
+def check_gpx_recovery(matcher, directory):
+    graph = directory / "city.json"
+    track = directory / "bad-point.gpx"
+    data = ('<gpx version="1.1" creator="MoonMapMatch" '
+            'xmlns="http://www.topografix.com/GPX/1/1"><trk><name>路测𠀀</name><trkseg>'
+            '<trkpt lat="0" lon="0.0041"/><trkpt lat="0" lon="0.0042"/>'
+            '<trkpt lat="91" lon="0.0043"><ele>3</ele></trkpt>'
+            '<trkpt lat="0" lon="0.0044"/><trkpt lat="0" lon="0.0045"/>'
+            '<trkpt lon="0.0046"/><trkpt lat="0" lon="0.0047"/>'
+            '</trkseg></trk></gpx>')
+    track.write_text(data, encoding="utf-8")
+    result_path = directory / "gpx-recovered"
+    invoke(matcher, "match", "--roads", graph, "--track", track, "--out", result_path,
+           "--radius-m", "5")
+    report = validate_report(result_path)
+    assert report["source_records"] == [1, 2, 4, 5, 7]
+    assert [issue["record"] for issue in report["input_issues"]] == [3, 6]
+    assert [(leg["first_point"], leg["last_point"]) for leg in report["legs"]] == [(0, 1), (2, 3)]
+    broken = directory / "truncated.gpx"
+    broken.write_text(data.removesuffix("</gpx>"), encoding="utf-8")
+    absent = directory / "truncated-output"
+    command = [*matcher, "match", "--roads", str(graph), "--track", str(broken), "--out", str(absent)]
+    attempt = subprocess.run(command, capture_output=True, cwd=ROOT)
+    assert attempt.returncode == 1 and attempt.stderr and not absent.exists()
 
 
 def check_bremen(prep, matcher, directory):
@@ -241,6 +316,7 @@ def main():
         assert {leg["last_point"] for leg in real["legs"] if not leg["uses_time"]} == {11, 12, 13}
     check_monaco(prep, matcher, folder)
     check_city(prep, matcher, folder)
+    check_gpx_recovery(matcher, folder)
     if args.bremen:
         check_bremen(prep, matcher, folder)
     print(folder)

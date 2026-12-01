@@ -41,17 +41,18 @@ fn main {
       @fs.read_file_to_bytes(args[1]),
       max_entities~,
     )
-    let graph = @matchlib.Network::build(imported.network)
-    @fs.write_string_to_file(
-      args[2],
-      ToJson::to_json(imported.network).stringify(),
+    let graph = @matchlib.Network::build(
+      imported.network,
+      timed_turns=imported.timed_turns,
     )
+    @fs.write_string_to_file(args[2], imported.network_json().stringify())
     let report : Json = {
       "source_path": ToJson::to_json(args[1]),
       "source": "OpenStreetMap",
       "license": "ODbL-1.0",
       "road_count": ToJson::to_json(graph.road_count()),
       "turn_count": ToJson::to_json(imported.network.turns.length()),
+      "scheduled_turn_count": ToJson::to_json(imported.timed_turns.length()),
       "max_entities": ToJson::to_json(max_entities),
       "issues": ToJson::to_json(imported.issues),
     }

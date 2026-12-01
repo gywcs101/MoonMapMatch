@@ -148,12 +148,14 @@ fn Network::finish_segment(
     path.push(best)
     best = all[best].parent
   }
-  for index in path.rev() {
+  let ordered = path.rev()
+  for step, index in ordered {
     let item = all[index]
     let point = points[item.point_index]
     let road = self.edges[item.candidate.edge]
     let mut uncertain = road.uncertain
     if item.connection is Some(connection) {
+      uncertain = uncertain || connection.time_uncertain
       let roads = connection.spans.map(span => self.span_output(span))
       for part in roads {
         uncertain = uncertain || part.constraint_unverified
@@ -166,6 +168,9 @@ fn Network::finish_segment(
         distance_m: connection.length,
         constraint_unverified: uncertain,
       })
+    } else if step + 1 == ordered.length() &&
+      self.scheduled.contains(item.candidate.edge) {
+      uncertain = true
     }
     points[item.point_index] = {
       observation: point.observation,
@@ -189,8 +194,13 @@ pub fn Network::match_track(
   self : Network,
   observations : Array[Observation],
   options~ : MatchOptions = MatchOptions::default(),
+  utc_offset_minutes? : Int32,
 ) -> MatchReport raise MatchError {
-  guard options.radius_m > 0.0 &&
+  guard (
+      utc_offset_minutes is None ||
+      (utc_offset_minutes is Some(offset) && offset >= -840 && offset <= 840)
+    ) &&
+    options.radius_m > 0.0 &&
     options.radius_m <= 2000.0 &&
     options.candidates > 0 &&
     options.candidates <= 64 &&
@@ -224,6 +234,7 @@ pub fn Network::match_track(
     )
     let mut break_reason : String? = None
     let mut duration : Double? = None
+    let mut local_interval : (Int64, Int64)? = None
     let mut direct = 0.0
     if index > 0 {
       let prev = observations[index - 1]
@@ -238,6 +249,14 @@ pub fn Network::match_track(
           break_reason = Some("time_gap")
         } else if delta > 0.0 || direct <= 0.001 {
           duration = Some(delta / 1000.0)
+          if utc_offset_minutes is Some(offset) && !self.scheduled.is_empty() {
+            local_interval = Some(
+              (
+                floor_div(a, 60000L) + offset.to_int64(),
+                floor_div(b, 60000L) + offset.to_int64(),
+              ),
+            )
+          }
         }
       }
     }
@@ -262,6 +281,7 @@ pub fn Network::match_track(
     let next : Map[(Int32, String), Hypothesis] = Map([])
     let mut limited = false
     if !active.is_empty() {
+      let clock = { minutes: local_interval, states: Map([]), }
       let max_length = match duration {
         Some(seconds) =>
           (seconds * options.speed_mps + options.radius_m * 2.0).min(
@@ -278,6 +298,7 @@ pub fn Network::match_track(
           candidates,
           max_length,
           options.search_budget,
+          clock,
         )
         limited = limited || exhausted
         for i, entries in paths {
