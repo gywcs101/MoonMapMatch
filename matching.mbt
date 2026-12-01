@@ -232,11 +232,11 @@ pub fn Network::match_track(
         break_reason = Some("segment_boundary")
       } else if (prev.time_ms, sample.time_ms) is (Some(a), Some(b)) {
         let delta = b.to_double() - a.to_double()
-        if delta < 0.0 || (delta == 0.0 && direct > 0.001) {
+        if delta < 0.0 {
           break_reason = Some("time_order")
         } else if delta > options.gap_ms.to_double() {
           break_reason = Some("time_gap")
-        } else {
+        } else if delta > 0.0 || direct <= 0.001 {
           duration = Some(delta / 1000.0)
         }
       }
@@ -270,14 +270,13 @@ pub fn Network::match_track(
         None => options.transition_limit_m
       }
       // Use the same feasible path search for the full model and nearest-road baseline.
-      let limit = max_length.min(direct * 3.0 + 300.0)
       for prev_index in active {
         let prev = all[prev_index]
         let (paths, exhausted) = self.connections(
           prev.candidate,
           prev.turns,
           candidates,
-          limit,
+          max_length,
           options.search_budget,
         )
         limited = limited || exhausted
@@ -305,8 +304,7 @@ pub fn Network::match_track(
           }
         }
       }
-      if next.is_empty() || limited {
-        next.clear()
+      if next.is_empty() {
         self.finish_segment(all, active, points, legs)
         break_reason = Some(
           if limited {

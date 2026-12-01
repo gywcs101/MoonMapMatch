@@ -1,6 +1,7 @@
 import {
   "gywcs101/MoonMapMatch" @matchlib,
   "moonbitlang/core/env",
+  "moonbitlang/core/string",
   "moonbitlang/x/fs",
   "moonbitlang/x/sys",
 }

@@ -7,11 +7,15 @@ import {
 }
 
 // Values
-pub fn prepare_osm(Bytes) -> OsmImport raise InputError
+pub fn prepare_osm(Bytes, max_entities? : Int32) -> OsmImport raise InputError
 
 pub fn read_csv(String) -> Array[Observation] raise InputError
 
+pub fn read_csv_report(String, unix_time_unit? : UnixTimeUnit) -> TrackInput raise InputError
+
 pub fn read_gpx(String) -> Array[Observation] raise InputError
+
+pub fn read_gpx_report(String) -> TrackInput raise InputError
 
 pub fn read_network(String) -> Network raise
 
@@ -130,6 +134,19 @@ pub(all) struct RoadNode {
   point : Coordinate
 }
 
+pub(all) struct TrackInput {
+  observations : Array[Observation]
+  source_records : Array[Int32]
+  issues : Array[TrackIssue]
+}
+
+#derive(@debug.Debug, @json.ToJson)
+pub(all) struct TrackIssue {
+  record : Int32
+  reason : String
+  values : Array[String]
+}
+
 #derive(@debug.Debug, @json.ToJson)
 pub(all) struct Traversal {
   road_id : String
@@ -143,6 +160,11 @@ pub(all) struct Traversal {
 pub(all) struct TurnRule {
   kind : String
   edges : Array[String]
+}
+
+pub(all) enum UnixTimeUnit {
+  Milliseconds
+  Seconds
 }
 
 // Type aliases

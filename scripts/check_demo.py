@@ -7,8 +7,9 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from fixtures import CACHE, ROOT, fetch
+from fixtures import BREMEN, CACHE, ROOT, fetch
 from benchmark import artifact, extract_route
+from mixed_fixture import write_city
 
 
 def load(path):
@@ -67,7 +68,7 @@ def check_monaco(prep, matcher, directory):
     n = load(graph)
     info = load(log)
     assert len(n["edges"]) == info["road_count"] == 8353
-    assert len(n["turns"]) == info["turn_count"] == 40
+    assert len(n["turns"]) == info["turn_count"] == 44
     assert {r["kind"] for r in n["turns"]} == {"no", "only"}
     assert all(len(r["edges"]) >= 2 for r in n["turns"])
     assert any(issue.get("relation_id") == "3410832" and
@@ -114,10 +115,105 @@ def validate_mixed_observations(track, result):
     assert actual == expected
 
 
+def check_city(prep, matcher, directory):
+    source = directory / "city.osm.pbf"
+    graph = directory / "city.json"
+    log = directory / "city-import.json"
+    write_city(source)
+    limited = subprocess.run([*prep, str(source), str(graph), str(log), "--max-entities", "2"],
+                             capture_output=True, cwd=ROOT)
+    assert limited.returncode == 1 and b"entities" in limited.stderr
+    assert not graph.exists() and not log.exists()
+    invoke(prep, source, graph, log, "--max-entities", "50")
+    report = load(log)
+    assert report["max_entities"] == 50
+    assert any(issue.get("relation_id") == "99" and "static rule applied" in issue["reason"]
+               for issue in report["issues"])
+    network = load(graph)
+    edges = {edge["id"] for edge in network["edges"]}
+    assert {"12/1+", "18/1-"} <= edges
+    assert {"12/1-", "18/1+"}.isdisjoint(edges)
+    rules = {tuple(rule["edges"]) for rule in network["turns"]}
+    assert {("10/1+", "11/1+"), ("17/1+", "17/2+")} <= rules
+    track = directory / "city.csv"
+    track.write_text("LON,LAT,Timestamp\n"
+                     "0.0004,0,1796083200\n"
+                     "0.0044,0,1796083260\n"
+                     "0.0045,0,1796083260\n"
+                     ",0,1796083261\n"
+                     "0.0048,0,broken\n"
+                     "0.0056,0,1796083263\n", encoding="utf-8")
+    output = directory / "city-mixed"
+    invoke(matcher, "match", "--roads", graph, "--track", track, "--out", output,
+           "--time-unit", "s", "--radius-m", "25", "--transition-limit-m", "1600",
+           "--search-budget", "4000")
+    result = validate_report(output)
+    assert result["source_records"] == [2, 3, 4, 6, 7]
+    assert int(result["points"][0]["observation"]["time_ms"]) == 1796083200000
+    assert [(p["record"], p["values"][0]) for p in result["input_issues"]] == [(5, ""), (6, "0.0048")]
+    assert [p.get("reason") for p in result["points"]] == [None, None, None, "segment_boundary", None]
+    assert [(leg["first_point"], leg["uses_time"]) for leg in result["legs"]] == [
+        (0, True), (1, False), (3, False)]
+    detour = result["legs"][0]
+    assert extract_route([detour]) == ["10/1+", "12/1+", "13/1+", "14/1+", "11/2+"]
+    assert detour["constraint_unverified"] and detour["distance_m"] > 800
+
+    legacy = directory / "legacy.gpx"
+    legacy.write_text('<gpx version="1.0" creator="MoonMapMatch" '
+                      'xmlns="http://www.topografix.com/GPX/1/0"><trk><trkseg>'
+                      '<trkpt lat="0" lon="0.0048"><time>2026-12-01T08:00:00</time></trkpt>'
+                      '<trkpt lat="0" lon="0.0056"><time>2026-12-01T00:00:10Z</time></trkpt>'
+                      '</trkseg></trk></gpx>', encoding="utf-8")
+    output = directory / "legacy-output"
+    invoke(matcher, "match", "--roads", graph, "--track", legacy, "--out", output)
+    legacy_result = validate_report(output)
+    assert legacy_result["input_issues"][0]["values"] == ["2026-12-01T08:00:00"]
+    assert len(legacy_result["legs"]) == 1 and not legacy_result["legs"][0]["uses_time"]
+
+
+def check_bremen(prep, matcher, directory):
+    source = fetch(BREMEN)
+    graph = directory / "bremen.json"
+    log = directory / "bremen-import.json"
+    invoke(prep, source, graph, log, "--max-entities", "6000000")
+    info = load(log)
+    assert info["road_count"] == 256147 and info["turn_count"] == 1979
+    network = load(graph)
+    before, after = "4265306/3+", "4265297/1+"
+    assert {"kind": "no", "edges": [before, after]} in network["turns"]
+    shapes = {edge["id"]: edge["shape"] for edge in network["edges"]}
+
+    def sample(id_, along, time):
+        a, b = shapes[id_]
+        coord = [a[k] + (b[k] - a[k]) * along for k in ("lon", "lat")]
+        return f"{coord[0]},{coord[1]},{time}"
+
+    track = directory / "bremen.csv"
+    track.write_text("\n".join([
+        "longitude,latitude,time", sample(before, 0.12, 1796083200),
+        sample(before, 0.40, 1796083210), sample(after, 0.60, 1796083270),
+        sample(after, 0.76, ""), ",53,1796083280", sample(after, 0.82, ""),
+        sample(after, 0.95, 1796083290), "",
+    ]), encoding="utf-8")
+    output = directory / "bremen-mixed"
+    invoke(matcher, "match", "--roads", graph, "--track", track, "--out", output,
+           "--radius-m", "5", "--time-unit", "s", "--transition-limit-m", "800")
+    result = validate_report(output)
+    assert result["source_records"] == [2, 3, 4, 5, 7, 8]
+    assert result["input_issues"][0]["record"] == 6
+    assert [p.get("reason") for p in result["points"]] == [None, None, None, None, "segment_boundary", None]
+    assert [(leg["first_point"], leg["uses_time"]) for leg in result["legs"]] == [
+        (0, True), (1, True), (2, False), (4, False)]
+    detour = result["legs"][1]
+    assert extract_route([detour]) == [before, "221541464/1+", "221541464/1-", after]
+    assert 320 < detour["distance_m"] < 400
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", choices=("js", "native"), default="native")
     parser.add_argument("--seattle", action="store_true")
+    parser.add_argument("--bremen", action="store_true")
     args = parser.parse_args()
     matcher = artifact("main", args.target)
     prep = artifact("prepare-osm", args.target)
@@ -144,6 +240,9 @@ def main():
             23: "no_candidate", 24: "after_unmatched", 40: "segment_boundary", 62: "time_gap"}
         assert {leg["last_point"] for leg in real["legs"] if not leg["uses_time"]} == {11, 12, 13}
     check_monaco(prep, matcher, folder)
+    check_city(prep, matcher, folder)
+    if args.bremen:
+        check_bremen(prep, matcher, folder)
     print(folder)
 
 

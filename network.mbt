@@ -77,6 +77,7 @@ pub struct Network {
   priv long_segments : Array[(Int32, Int32)]
   priv rules : Array[Rule]
   priv rule_starts : Map[Int32, Array[Int32]]
+  priv rule_interiors : Array[Bool]
 }
 
 ///|
@@ -218,6 +219,7 @@ pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
   }
   let rules : Array[Rule] = []
   let rule_starts : Map[Int32, Array[Int32]] = Map([])
+  let rule_interiors = Array::make(edges.length(), false)
   for rule in data.turns {
     guard (rule.kind == "no" || rule.kind == "only") && rule.edges.length() >= 2 else {
       raise InvalidNetwork("invalid turn rule")
@@ -235,6 +237,9 @@ pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
       path.push(edge)
     }
     let index = rules.length()
+    for i in 1..<(path.length() - 1) {
+      rule_interiors[path[i]] = true
+    }
     rules.push({ only: rule.kind == "only", edges: path, })
     match rule_starts.get(path[0]) {
       Some(items) => items.push(index)
@@ -250,6 +255,7 @@ pub fn Network::build(data : NetworkData) -> Network raise NetworkError {
     long_segments,
     rules,
     rule_starts,
+    rule_interiors,
   }
 }
 

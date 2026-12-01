@@ -29,5 +29,5 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           python scripts/fixtures.py
-          python scripts/check_demo.py --target native --seattle
+          python scripts/check_demo.py --target native --seattle --bremen
           python scripts/benchmark.py --target native

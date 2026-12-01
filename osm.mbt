@@ -48,7 +48,7 @@ fn first_tag(tags : Map[String, String], keys : Array[String]) -> String? {
 ///|
 fn vehicle_road(tags : Map[String, String]) -> Bool {
   guard tags.get("highway") is Some(kind) else { return false }
-  let allowed = match kind {
+  match kind {
     "motorway"
     | "motorway_link"
     | "trunk"
@@ -67,16 +67,41 @@ fn vehicle_road(tags : Map[String, String]) -> Bool {
     | "track" => true
     _ => false
   }
-  if !allowed {
-    return false
+}
+
+///|
+fn vehicle_access(tags : Map[String, String], direction : String) -> String? {
+  for key in ["motorcar", "motor_vehicle", "vehicle", "access"] {
+    if direction != "" && tags.get(key + ":" + direction) is Some(value) {
+      return Some(value)
+    }
+    if tags.get(key) is Some(value) {
+      return Some(value)
+    }
   }
-  let access = first_tag(tags, [
-    "motorcar", "motor_vehicle", "vehicle", "access",
-  ])
-  match access {
-    Some("no" | "private" | "agricultural" | "forestry" | "emergency") => false
-    _ => true
-  }
+  None
+}
+
+///|
+fn access_denied(access : String?) -> Bool {
+  access is Some("no" | "private" | "agricultural" | "forestry" | "emergency")
+}
+
+///|
+fn conditional_access(tags : Map[String, String]) -> Bool {
+  tags
+  .keys()
+  .any(key => {
+    if !key.has_suffix(":conditional") {
+      return false
+    }
+    match key.split(":").next() {
+      Some("access" | "vehicle" | "motor_vehicle" | "motorcar") => true
+      Some("oneway") =>
+        !key.has_prefix("oneway:bicycle:") && !key.has_prefix("oneway:foot:")
+      _ => false
+    }
+  })
 }
 
 ///|
@@ -279,18 +304,54 @@ fn OsmIndex::decode_turn(
 }
 
 ///|
-pub fn prepare_osm(input : Bytes) -> OsmImport raise InputError {
-  let document = match @osm.decode_file(input, @osm.Limits::default()) {
+/// Import a regional PBF. The entity limit covers nodes, ways and relations.
+pub fn prepare_osm(
+  input : Bytes,
+  max_entities~ : Int32 = 2_000_000,
+) -> OsmImport raise InputError {
+  guard max_entities > 0 else {
+    raise InvalidInput("max_entities must be positive")
+  }
+  let limits = { ..@osm.Limits::default(), max_entities, }
+  let document = match @osm.decode_file(input, limits) {
     Ok(value) => value
     Err(error) => raise InvalidInput("PBF decode: " + error.message())
   }
   let coordinates : Map[Int64, Coordinate] = Map([])
+  let blocked_nodes : Map[Int64, Bool] = Map([])
+  let uncertain_nodes : Map[Int64, Bool] = Map([])
   let used : Map[Int64, Bool] = Map([])
   for entity in document.entities {
-    if entity is @osm.Node(id~, coordinate~, ..) {
+    if entity is @osm.Node(id~, coordinate~, tags~) {
       coordinates[id] = {
         lon: coordinate.longitude(),
         lat: coordinate.latitude(),
+      }
+      if !tags.is_empty() {
+        let tags = tags_map(tags)
+        let barrier = tags.get("barrier")
+        let access = vehicle_access(tags, "")
+        if access_denied(access) ||
+          (
+            access is None &&
+            barrier
+            is Some(
+              "bollard"
+              | "block"
+              | "bus_trap"
+              | "jersey_barrier"
+              | "cycle_barrier",
+            )
+          ) {
+          blocked_nodes[id] = true
+        }
+        if conditional_access(tags) ||
+          (
+            access is None &&
+            barrier is Some("gate" | "lift_gate" | "swing_gate" | "chain")
+          ) {
+          uncertain_nodes[id] = true
+        }
       }
     }
   }
@@ -299,6 +360,8 @@ pub fn prepare_osm(input : Bytes) -> OsmImport raise InputError {
   let edges : Array[RoadEdge] = []
   let issues : Array[ImportIssue] = []
   let uncertain : Map[String, Bool] = Map([])
+  let barrier_incoming : Map[Int64, Array[OsmPart]] = Map([])
+  let node_affected : Map[Int64, Array[String]] = Map([])
   for entity in document.entities {
     guard entity is @osm.Way(id~, refs~, tags~) else { continue }
     let tags = tags_map(tags)
@@ -306,17 +369,13 @@ pub fn prepare_osm(input : Bytes) -> OsmImport raise InputError {
       continue
     }
     let direction = road_direction(tags)
-    let road_conditional = tags
-      .keys()
-      .any(key => {
-        key.has_suffix(":conditional") &&
-        (
-          key.has_prefix("oneway") ||
-          key.has_prefix("access") ||
-          key.has_prefix("motor") ||
-          key.has_prefix("vehicle")
-        )
-      })
+    let way_uncertain = conditional_access(tags) ||
+      first_tag(tags, [
+        "oneway:motorcar", "oneway:motor_vehicle", "oneway:vehicle", "oneway",
+      ])
+      is Some("reversible" | "alternating")
+    let forward = vehicle_access(tags, "forward")
+    let backward = vehicle_access(tags, "backward")
     let affected : Array[String] = []
     for i in 1..<refs.length() {
       let a = refs[i - 1]
@@ -348,41 +407,76 @@ pub fn prepare_osm(input : Bytes) -> OsmImport raise InputError {
         suffix : String,
       ) {
         let road_id = "\{id}/\{i}\{suffix}"
-        index.register(id, { id: road_id, from, to, })
+        let part = { id: road_id, from, to, }
+        index.register(id, part)
+        if blocked_nodes.contains(to) {
+          match barrier_incoming.get(to) {
+            Some(parts) => parts.push(part)
+            None => barrier_incoming[to] = [part]
+          }
+        }
+        for endpoint in [from, to] {
+          if uncertain_nodes.contains(endpoint) {
+            uncertain[road_id] = true
+            match node_affected.get(endpoint) {
+              Some(roads) => roads.push(road_id)
+              None => node_affected[endpoint] = [road_id]
+            }
+          }
+        }
         edges.push({
           id: road_id,
           from: from.to_string(),
           to: to.to_string(),
           shape: [first, last],
         })
-        if road_conditional {
+        let access = if suffix == "+" { forward } else { backward }
+        if way_uncertain ||
+          access is Some("destination" | "customers" | "delivery" | "permit") {
           uncertain[road_id] = true
           affected.push(road_id)
         }
       }
-      if direction >= 0 {
+      if direction >= 0 && !access_denied(forward) {
         add(a, b, pa, pb, "+")
       }
-      if direction <= 0 {
+      if direction <= 0 && !access_denied(backward) {
         add(b, a, pb, pa, "-")
       }
     }
-    if !affected.is_empty() {
+    if way_uncertain || !affected.is_empty() {
       issues.push({
         relation_id: None,
-        reason: "conditional access or direction on OSM way \{id}",
+        reason: "conditional, variable or limited access on OSM way \{id}",
         affected_roads: affected,
       })
     }
   }
   let turns : Array[TurnRule] = []
+  for node, incoming in barrier_incoming {
+    for approach in incoming {
+      for exit in index.outgoing.get(node).unwrap_or([]) {
+        if exit.1.to != approach.from {
+          turns.push({ kind: "no", edges: [approach.id, exit.1.id], })
+        }
+      }
+    }
+  }
+  for node, affected in node_affected {
+    issues.push({
+      relation_id: None,
+      reason: "conditional or uncertain access at OSM node \{node}",
+      affected_roads: affected,
+    })
+  }
   for entity in document.entities {
     guard entity is @osm.Relation(id~, members~, tags~) else { continue }
     let tags = tags_map(tags)
     let relation_type = tags.get("type").unwrap_or("")
     if relation_type != "restriction" &&
       relation_type != "restriction:motorcar" &&
-      relation_type != "restriction:motor_vehicle" {
+      relation_type != "restriction:motor_vehicle" &&
+      relation_type != "restriction:vehicle" {
       continue
     }
     let except = tags.get("except").unwrap_or("")
@@ -416,11 +510,13 @@ pub fn prepare_osm(input : Bytes) -> OsmImport raise InputError {
     }
     if kind.has_prefix("no_") || kind.has_prefix("only_") {
       match index.decode_turn(members, kind) {
-        Some(values) if !conditional => {
+        Some(values) => {
           turns.append(values)
-          continue
+          if !conditional {
+            continue
+          }
+          issue = "conditional turn restriction; static rule applied"
         }
-        Some(_) => ()
         None =>
           issue = if conditional {
             "conditional and unresolved turn restriction"

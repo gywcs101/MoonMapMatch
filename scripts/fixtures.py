@@ -18,6 +18,9 @@ SOURCES = {
     "monaco-240101.osm.pbf": ("https://download.geofabrik.de/europe/monaco/",
                              "4424d752ffa7c0db8c943064f0e60868b835d1d7349599a0aa9860c7cd47c50d"),
 }
+BREMEN = "bremen-240101.osm.pbf"
+SOURCES[BREMEN] = ("https://download.geofabrik.de/europe/germany/bremen/",
+                   "bcbb91a298d0e7b27159b89c2a6aada555851f9300b91c2f9057e54bda3ec3d4")
 
 
 def fetch(name):
@@ -93,7 +96,7 @@ def derive_mixed(track):
 
 def main():
     CACHE.mkdir(parents=True, exist_ok=True)
-    inputs = {name: fetch(name) for name in SOURCES}
+    inputs = {name: fetch(name) for name in SOURCES if name != BREMEN}
     network = seattle_network(inputs["road_network.zip"])
     network_path = CACHE / "seattle-network.json"
     network_path.write_text(json.dumps(network, separators=(",", ":"), allow_nan=False), encoding="utf-8")

@@ -35,6 +35,11 @@ fn Network::connections(
   )
   let by_edge : Map[Int32, Array[Int32]] = Map([])
   let road = self.edges[start.edge]
+  // An arriving edge outside every rule interior has only its own starting
+  // rules as state. Finding its shortest path settles all its continuations.
+  let needs_multiple_states = targets
+    .iter()
+    .any(target => self.rule_interiors[target.edge])
   let mut found = 0
   for i, target in targets {
     match by_edge.get(target.edge) {
@@ -68,7 +73,7 @@ fn Network::connections(
   let mut visited = 0
   let mut exhausted = false
   while queue.pop() is Some((_, index)) {
-    if self.rules.is_empty() && found == targets.length() {
+    if !needs_multiple_states && found == targets.length() {
       break
     }
     let node = nodes[index]

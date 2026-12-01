@@ -145,6 +145,44 @@ test "a drifting sample does not switch to an unconnected parallel road" {
 }
 
 ///|
+test "a timed trip can follow a long detour between nearby observations" {
+  let a = pt(0.0, 0.0)
+  let b = pt(0.006, 0.0)
+  let c = pt(0.006, 0.0012)
+  let d = pt(0.0, 0.0012)
+  let graph = @MoonMapMatch.Network::build({
+    version: 1,
+    nodes: [
+      { id: "a", point: a, },
+      { id: "b", point: b, },
+      { id: "c", point: c, },
+      { id: "d", point: d, },
+    ],
+    edges: [
+      { id: "ab", from: "a", to: "b", shape: [a, b], },
+      { id: "bc", from: "b", to: "c", shape: [b, c], },
+      { id: "cd", from: "c", to: "d", shape: [c, d], },
+    ],
+    turns: [],
+    uncertain_edges: [],
+  })
+  let observations = [
+    sample(0.0002, 0.0, Some(0L), 0),
+    sample(0.0002, 0.0012, Some(60000L), 0),
+  ]
+  let report = graph.match_track(observations)
+  assert_eq(report.legs.length(), 1)
+  assert_eq(report.legs[0].roads.map(road => road.road_id), ["ab", "bc", "cd"])
+  assert_true(report.legs[0].distance_m > 1400.0)
+  let smaller_limit = {
+    ..@MoonMapMatch.MatchOptions::default(),
+    transition_limit_m: 700.0,
+  }
+  let limited = graph.match_track(observations, options=smaller_limit)
+  assert_true(limited.legs.is_empty())
+}
+
+///|
 test "gaps, segment boundaries and stray samples remain visible" {
   let graph = small_network([])
   let opts = { ..@MoonMapMatch.MatchOptions::default(), radius_m: 8.0, }
@@ -176,4 +214,16 @@ test "CSV accepts quoted fields, timezones, and missing times" {
   assert_eq(track[0].time_ms, Some(125L))
   assert_eq(track[1].time_ms, None)
   assert_eq(track[1].segment, 1)
+}
+
+///|
+test "CSV integer times default to milliseconds, with seconds opt-in" {
+  let input = "longitude,latitude,time\n1.2,3,1764547200000\n1.3,3,1764547210000"
+  let track = @MoonMapMatch.read_csv(input)
+  assert_eq(track[0].time_ms, Some(1764547200000L))
+  assert_eq(track[1].time_ms, Some(1764547210000L))
+  let input = "lon,lat,timestamp\n1.2,3,1764547200\n1.3,3,1764547210"
+  let track = @MoonMapMatch.read_csv_report(input, unix_time_unit=Seconds)
+  assert_eq(track.observations[0].time_ms, Some(1764547200000L))
+  assert_eq(track.observations[1].time_ms, Some(1764547210000L))
 }

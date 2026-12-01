@@ -69,6 +69,7 @@ function select(index) {
   selected = index;
   indexField.value = index + 1;
   const values = [
+    ["源记录", currentReport.source_records?.[index] ?? index + 1],
     ["原始坐标", source(point).join(", ")],
     ["匹配状态", point.status === "unmatched" ? "未匹配" :
       point.status === "constraint_unverified" ? "通行约束待核实" : "已匹配"],
@@ -100,13 +101,13 @@ function select(index) {
 }
 
 function render(report, geojson) {
-  if (report.version !== 1 || !Array.isArray(report.points) || report.points.length === 0 ||
+  if (report.version !== 1 || !Array.isArray(report.points) ||
       !Array.isArray(report.legs) || geojson.type !== "FeatureCollection" ||
       !Array.isArray(geojson.features)) throw new Error("请输入有效的 MoonMapMatch 输出。");
   const areas = geojson.features.map(legGeometry);
   const footprint = areas.flat();
   if (footprint.length === 0) footprint.push(...report.points.map(source));
-  coordinatesToView = makeProjection(footprint);
+  if (footprint.length > 0) coordinatesToView = makeProjection(footprint);
   map.replaceChildren(declaration());
   const overlay = document.createDocumentFragment();
   areas.forEach((coordinates, index) => {
@@ -127,12 +128,25 @@ function render(report, geojson) {
   });
   map.append(overlay);
   currentReport = report;
-  indexField.disabled = false;
+  indexField.disabled = report.points.length === 0;
   indexField.max = report.points.length;
   gapButton.disabled = !report.points.some(point => point.reason);
   const gaps = report.points.filter(point => point.reason).length;
-  status.textContent = `${report.points.length} 个观察点 · ${report.legs.length} 段匹配连接 · ${gaps} 处诊断`;
-  select(0);
+  const issues = report.input_issues ?? [];
+  const issuePanel = document.querySelector("#input-issues");
+  issuePanel.hidden = issues.length === 0;
+  issuePanel.open = issues.length > 0;
+  document.querySelector("#issue-count").textContent = issues.length;
+  const issueItems = document.createDocumentFragment();
+  for (const issue of issues) {
+    const item = document.createElement("li");
+    item.textContent = `记录 ${issue.record} · ${issue.reason}`;
+    issueItems.append(item);
+  }
+  document.querySelector("#issue-list").replaceChildren(issueItems);
+  status.textContent = `${report.points.length} 个观察点 · ${report.legs.length} 段匹配连接 · ${gaps} 处匹配诊断 · ${issues.length} 处输入诊断`;
+  details.replaceChildren();
+  if (report.points.length > 0) select(0);
 }
 
 async function loadFiles() {
@@ -146,6 +160,7 @@ async function loadFiles() {
     currentReport = undefined;
     map.replaceChildren();
     details.replaceChildren();
+    document.querySelector("#input-issues").hidden = true;
     indexField.disabled = true;
     gapButton.disabled = true;
     status.textContent = error.message;
