@@ -14,6 +14,7 @@ pub(all) struct ScheduledTurn {
   window : WeekWindow
   active_during : Bool
   static_rule_index : Int32?
+  relation_id : String?
 }
 
 ///|
@@ -22,12 +23,14 @@ priv struct ScheduledExit {
   only : Bool
   window : WeekWindow
   active_during : Bool
+  relation_id : String?
 }
 
 ///|
 priv struct TurnClock {
   minutes : (Int64, Int64)?
   states : Map[Int32, Array[(Bool, Bool)]]
+  unavailable_reason : String
 }
 
 ///|

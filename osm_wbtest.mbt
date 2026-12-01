@@ -26,3 +26,26 @@ test "ambiguous or disconnected static relations are not guessed" {
     index.resolve_turn(10L, 20L, None, [99L], "no_right_turn") is None,
   )
 }
+
+///|
+test "vehicle mode precedence precedes direction specificity within a mode" {
+  let tags = Map([
+    ("access", "no"),
+    ("motor_vehicle", "no"),
+    ("motorcar", "yes"),
+    ("motor_vehicle:forward", "private"),
+    ("motorcar:backward", "no"),
+    ("oneway", "-1"),
+  ])
+  assert_eq(vehicle_access(tags, "forward"), (Some("yes"), false))
+  assert_eq(vehicle_access(tags, "backward"), (Some("no"), false))
+  assert_eq(road_direction(tags), (-1, false))
+  tags["motorcar:forward"] = "typo"
+  assert_eq(vehicle_access(tags, "forward"), (Some("yes"), true))
+  tags["oneway:motorcar"] = "typo"
+  assert_eq(road_direction(tags), (-1, true))
+  assert_eq(
+    road_direction(Map([("oneway", "typo"), ("junction", "roundabout")])),
+    (1, true),
+  )
+}

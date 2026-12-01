@@ -54,6 +54,7 @@ test "a scheduled ban can close a normally available turn" {
       window: { weekdays: [0], start_minute: 420, end_minute: 540, },
       active_during: true,
       static_rule_index: None,
+      relation_id: None,
     },
   ])
   let options = { ..@MoonMapMatch.MatchOptions::default(), radius_m: 8.0, }
@@ -256,4 +257,114 @@ test "CSV integer times default to milliseconds, with seconds opt-in" {
   let track = @MoonMapMatch.read_csv_report(input, unix_time_unit=Seconds)
   assert_eq(track.observations[0].time_ms, Some(1764547200000L))
   assert_eq(track.observations[1].time_ms, Some(1764547210000L))
+}
+
+///|
+test "program input reports an invalid sample and rejects invalid options" {
+  let graph = small_network([])
+  let samples = [sample(0.0005, 0.0, None, 0), sample(0.0006, 91.0, None, 0)]
+  let error = Ok(graph.match_track(samples)) catch { e => Err(e) }
+  assert_true(error is Err(@MoonMapMatch.InvalidObservation(1)))
+  let zero = { ..@MoonMapMatch.MatchOptions::default(), sigma_m: 0.0, }
+  assert_true(
+    (Ok(graph.match_track([], options=zero)) catch { e => Err(e) })
+    is Err(@MoonMapMatch.InvalidOptions),
+  )
+  let negative = { ..@MoonMapMatch.MatchOptions::default(), radius_m: -1.0, }
+  assert_true(
+    (Ok(graph.match_track([], options=negative)) catch { e => Err(e) })
+    is Err(@MoonMapMatch.InvalidOptions),
+  )
+}
+
+///|
+test "empty and singleton observations have no invented route" {
+  let graph = small_network([])
+  let empty = graph.match_track([])
+  assert_true(empty.points.is_empty() && empty.legs.is_empty())
+  let isolated = graph.match_track([sample(0.0005, 0.0, None, 0)])
+  assert_eq(isolated.points[0].road_id, Some("a+"))
+  assert_true(isolated.legs.is_empty())
+  let offroad = graph.match_track([sample(0.0005, 0.1, None, 0)])
+  assert_eq(offroad.points[0].reason, Some("no_candidate"))
+}
+
+///|
+test "GPX CSV and program observations match through the same network" {
+  let graph = small_network([])
+  let rows = @MoonMapMatch.read_csv(
+    "longitude,latitude,time\n0.0005,0,0\n0.0015,0,10000",
+  )
+  let tracks = @MoonMapMatch.read_gpx(
+    "<gpx version=\"1.1\" creator=\"test\"><trk><trkseg>" +
+    "<trkpt lat=\"0\" lon=\"0.0005\"><time>1970-01-01T00:00:00Z</time></trkpt>" +
+    "<trkpt lat=\"0\" lon=\"0.0015\"><time>1970-01-01T00:00:10Z</time></trkpt>" +
+    "</trkseg></trk></gpx>",
+  )
+  let program = [
+    sample(0.0005, 0.0, Some(0L), 0),
+    sample(0.0015, 0.0, Some(10000L), 0),
+  ]
+  let expected = graph.match_track(program).to_geojson().stringify()
+  assert_eq(graph.match_track(rows).to_geojson().stringify(), expected)
+  assert_eq(graph.match_track(tracks).to_geojson().stringify(), expected)
+}
+
+///|
+test "zero-length topology is traversable and bounded search is reported" {
+  let a = pt(0.0, 0.0)
+  let b = pt(0.001, 0.0)
+  let c = pt(0.002, 0.0)
+  let d = pt(0.0015, 0.00005)
+  let e = pt(0.002, 0.00005)
+  let data : @MoonMapMatch.NetworkData = {
+    version: 1,
+    nodes: [
+      { id: "a", point: a, },
+      { id: "b", point: b, },
+      { id: "alias", point: b, },
+      { id: "c", point: c, },
+      { id: "d", point: d, },
+      { id: "e", point: e, },
+    ],
+    edges: [
+      { id: "ab", from: "a", to: "b", shape: [a, b], },
+      { id: "connector", from: "b", to: "alias", shape: [b, b], },
+      { id: "bc", from: "alias", to: "c", shape: [b, c], },
+      { id: "de", from: "d", to: "e", shape: [d, e], },
+    ],
+    turns: [],
+    uncertain_edges: [],
+  }
+  let broken = { ..data, nodes: data.nodes[1:].to_owned(), }
+  assert_true(
+    (Ok(@MoonMapMatch.Network::build(broken)) catch { e => Err(e) })
+    is Err(@MoonMapMatch.InvalidNetwork(_)),
+  )
+  let graph = @MoonMapMatch.Network::build(data)
+  let end_only = graph.match_track([sample(0.001, 0.0, None, 0)])
+  assert_true(end_only.points[0].road_id != Some("connector"))
+  let samples = [sample(0.0004, 0.0, None, 0), sample(0.0017, 0.0, None, 0)]
+  let defaults = { ..@MoonMapMatch.MatchOptions::default(), radius_m: 8.0, }
+  let result = graph.match_track(samples, options=defaults)
+  assert_eq(result.legs[0].roads.map(road => road.road_id), [
+    "ab", "connector", "bc",
+  ])
+  assert_eq(result.legs[0].roads[1].end_m, 0.0)
+  assert_false(result.legs[0].search_limited)
+  let partial = graph.match_track(samples, options={
+    ..defaults,
+    search_budget: 2,
+  })
+  assert_true(partial.legs[0].search_limited)
+  let exhausted = graph.match_track(samples, options={
+    ..defaults,
+    search_budget: 1,
+  })
+  assert_eq(exhausted.points[1].reason, Some("search_limit"))
+  let disconnected = graph.match_track(
+    [samples[0], sample(0.0017, 0.00005, None, 0)],
+    options={ ..defaults, radius_m: 2.0, },
+  )
+  assert_eq(disconnected.points[1].reason, Some("no_connection"))
 }

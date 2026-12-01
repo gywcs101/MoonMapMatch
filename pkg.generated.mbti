@@ -37,13 +37,21 @@ pub suberror NetworkError {
 }
 
 // Types and methods
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct ConstraintNote {
+  code : String
+  road_id : String
+  relation_id : String?
+  detail : String?
+}
+
 #derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
 pub(all) struct Coordinate {
   lon : Double
   lat : Double
 }
 
-#derive(@debug.Debug, @json.ToJson)
+#derive(@debug.Debug, @json.FromJson, @json.ToJson)
 pub(all) struct ImportIssue {
   relation_id : String?
   reason : String
@@ -58,6 +66,8 @@ pub(all) struct MatchLeg {
   roads : Array[Traversal]
   distance_m : Double
   constraint_unverified : Bool
+  constraint_notes : Array[ConstraintNote]
+  search_limited : Bool
 }
 
 pub(all) struct MatchOptions {
@@ -85,7 +95,7 @@ pub fn MatchReport::to_geojson(Self) -> @json.Json
 pub struct Network {
   // private fields
 }
-pub fn Network::build(NetworkData, timed_turns? : Array[ScheduledTurn]) -> Self raise NetworkError
+pub fn Network::build(NetworkData, timed_turns? : Array[ScheduledTurn], import_issues? : Array[ImportIssue]) -> Self raise NetworkError
 pub fn Network::match_track(Self, Array[Observation], options? : MatchOptions, utc_offset_minutes? : Int32) -> MatchReport raise MatchError
 pub fn Network::road_count(Self) -> Int32
 
@@ -143,6 +153,7 @@ pub(all) struct ScheduledTurn {
   window : WeekWindow
   active_during : Bool
   static_rule_index : Int32?
+  relation_id : String?
 }
 
 pub(all) struct TrackInput {

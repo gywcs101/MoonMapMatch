@@ -9,10 +9,15 @@ const gapButton = document.querySelector("#next-gap");
 const details = document.querySelector("#details");
 const svgNS = "http://www.w3.org/2000/svg";
 const reasons = {
-  no_candidate: "附近没有候选道路", no_connection: "找不到可行连接",
+  no_candidate: "附近没有候选道路", no_connection: "在设定约束内未找到连接",
   time_gap: "长时间断采", time_order: "时间倒序或同一时刻位置冲突",
   segment_boundary: "原始轨迹分段", after_unmatched: "从未匹配点后重新开始",
-  search_limit: "达到搜索上限",
+  search_limit: "用尽搜索预算且未找到连接",
+  missing_time: "缺少观测时间，使用静态转向规则",
+  ambiguous_time: "观测时间冲突，使用静态转向规则",
+  missing_utc_offset: "缺少 UTC 偏移量，使用静态转向规则",
+  schedule_boundary: "无法确定经过时的时段规则，使用静态转向规则",
+  unverified_road: "路网标记道路通行待核实",
 };
 let currentReport;
 let coordinatesToView;
@@ -84,6 +89,13 @@ function select(index) {
   if (leg) {
     values.push(["连接依据", leg.uses_time ? "位置与时间" : "几何匹配"]);
     values.push(["连接道路", leg.roads.map(part => part.road_id).join(" → ")]);
+    for (const note of leg.constraint_notes ?? []) {
+      const source = note.relation_id == null ? note.road_id : note.road_id + " / OSM 关系 " + note.relation_id;
+      values.push(["通行约束待核实", (reasons[note.code] ?? note.detail ?? note.code) + " · " + source]);
+    }
+    if (leg.search_limited) {
+      values.push(["搜索预算", "已找到可行连接，部分候选路径未完成搜索"]);
+    }
   }
   details.replaceChildren();
   for (const [key, value] of values) {

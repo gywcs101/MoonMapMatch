@@ -28,6 +28,15 @@ pub(all) struct Traversal {
 }
 
 ///|
+#derive(Debug, Eq, ToJson)
+pub(all) struct ConstraintNote {
+  code : String
+  road_id : String
+  relation_id : String?
+  detail : String?
+}
+
+///|
 #derive(Debug, ToJson)
 pub(all) struct MatchLeg {
   first_point : Int32
@@ -36,6 +45,8 @@ pub(all) struct MatchLeg {
   roads : Array[Traversal]
   distance_m : Double
   constraint_unverified : Bool
+  constraint_notes : Array[ConstraintNote]
+  search_limited : Bool
 }
 
 ///|
@@ -91,6 +102,8 @@ priv struct Hypothesis {
   connection : Connection?
   status : String?
   uses_time : Bool
+  clock : TurnClock?
+  search_limited : Bool
 }
 
 ///|
@@ -124,6 +137,66 @@ fn Edge::at(self : Edge, offset : Double) -> XY {
     }
   }
   self.shape[self.shape.length() - 1]
+}
+
+///|
+fn Network::connection_notes(
+  self : Network,
+  connection : Connection,
+  clock : TurnClock?,
+) -> Array[ConstraintNote] {
+  let notes : Array[ConstraintNote] = []
+  let seen : Map[Int32, Bool] = Map([])
+  let timed_seen : Map[Int32, Bool] = Map([])
+  for i, span in connection.spans {
+    let road = self.edges[span.edge]
+    if road.uncertain && !seen.contains(span.edge) {
+      seen[span.edge] = true
+      match self.road_issues.get(road.id) {
+        Some(issues) =>
+          for issue in issues {
+            notes.push({
+              code: "osm_import_constraint",
+              road_id: road.id,
+              relation_id: issue.relation_id,
+              detail: Some(issue.reason),
+            })
+          }
+        None =>
+          notes.push({
+            code: "unverified_road",
+            road_id: road.id,
+            relation_id: None,
+            detail: None,
+          })
+      }
+    }
+    if connection.time_uncertain &&
+      i + 1 < connection.spans.length() &&
+      !timed_seen.contains(span.edge) &&
+      clock is Some(context) &&
+      self.scheduled.get(span.edge) is Some(exits) {
+      timed_seen[span.edge] = true
+      for rule in exits {
+        if rule.evaluate(context.minutes).1 {
+          let note = {
+            code: if context.minutes is None {
+              context.unavailable_reason
+            } else {
+              "schedule_boundary"
+            },
+            road_id: road.id,
+            relation_id: rule.relation_id,
+            detail: None,
+          }
+          if !notes.contains(note) {
+            notes.push(note)
+          }
+        }
+      }
+    }
+  }
+  notes
 }
 
 ///|
@@ -167,6 +240,12 @@ fn Network::finish_segment(
         roads,
         distance_m: connection.length,
         constraint_unverified: uncertain,
+        constraint_notes: if uncertain {
+          self.connection_notes(connection, item.clock)
+        } else {
+          []
+        },
+        search_limited: item.search_limited,
       })
     } else if step + 1 == ordered.length() &&
       self.scheduled.contains(item.candidate.edge) {
@@ -281,7 +360,24 @@ pub fn Network::match_track(
     let next : Map[(Int32, String), Hypothesis] = Map([])
     let mut limited = false
     if !active.is_empty() {
-      let clock = { minutes: local_interval, states: Map([]), }
+      let unavailable_reason = if (
+          observations[index - 1].time_ms,
+          sample.time_ms,
+        )
+        is (Some(_), Some(_)) {
+        if duration is None {
+          "ambiguous_time"
+        } else {
+          "missing_utc_offset"
+        }
+      } else {
+        "missing_time"
+      }
+      let clock = {
+        minutes: local_interval,
+        states: Map([]),
+        unavailable_reason,
+      }
       let max_length = match duration {
         Some(seconds) =>
           (seconds * options.speed_mps + options.radius_m * 2.0).min(
@@ -321,6 +417,12 @@ pub fn Network::match_track(
               connection: Some(connection),
               status: None,
               uses_time: duration is Some(_),
+              clock: if connection.time_uncertain {
+                Some(clock)
+              } else {
+                None
+              },
+              search_limited: false,
             }
           }
         }
@@ -352,12 +454,14 @@ pub fn Network::match_track(
           connection: None,
           status: break_reason,
           uses_time: false,
+          clock: None,
+          search_limited: false,
         })
       }
     } else {
       for item in next.values() {
         active.push(all.length())
-        all.push(item)
+        all.push({ ..item, search_limited: limited, })
       }
     }
   }

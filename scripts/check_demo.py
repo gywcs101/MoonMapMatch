@@ -52,6 +52,12 @@ def validate_report(path):
                      for f in geo["features"]}
     legs = {(leg["first_point"], leg["last_point"]) for leg in data["legs"]}
     assert feature_links <= legs
+    by_link = {(leg["first_point"], leg["last_point"]): leg for leg in data["legs"]}
+    for feature in geo["features"]:
+        props = feature["properties"]
+        leg = by_link[props["first_point"], props["last_point"]]
+        assert props["constraint_notes"] == leg["constraint_notes"]
+        assert props["search_limited"] == leg["search_limited"]
     for leg in data["legs"]:
         assert leg["last_point"] == leg["first_point"] + 1
         assert data["points"][leg["first_point"]]["observation"]["segment"] == (
@@ -149,10 +155,12 @@ def check_city(prep, matcher, directory):
     assert report["max_entities"] == 50
     assert report["scheduled_turn_count"] == 1
     assert not any(issue.get("relation_id") == "99" for issue in report["issues"])
+    assert any("unknown or variable oneway on OSM way 19" in issue["reason"] and
+               issue["affected_roads"] == ["19/1+"] for issue in report["issues"])
     network = load(graph)
     edges = {edge["id"] for edge in network["edges"]}
-    assert {"12/1+", "18/1-"} <= edges
-    assert {"12/1-", "18/1+"}.isdisjoint(edges)
+    assert {"12/1+", "18/1-", "19/1+"} <= edges
+    assert {"12/1-", "18/1+", "19/1-"}.isdisjoint(edges)
     rules = {tuple(rule["edges"]) for rule in network["turns"]}
     assert {("10/1+", "11/1+"), ("17/1+", "17/2+")} <= rules
     track = directory / "city.csv"
@@ -177,6 +185,8 @@ def check_city(prep, matcher, directory):
     detour = result["legs"][0]
     assert extract_route([detour]) == ["10/1+", "12/1+", "13/1+", "14/1+", "11/2+"]
     assert detour["constraint_unverified"] and detour["distance_m"] > 800
+    assert any(note["code"] == "missing_utc_offset" and note.get("relation_id") == "99"
+               for note in detour["constraint_notes"])
     for name, offset, expected, uncertain in [
         ("during", "480", ["10/1+", "11/1+", "11/2+"], False),
         ("outside", "0", ["10/1+", "12/1+", "13/1+", "14/1+", "11/2+"], True),
@@ -188,6 +198,8 @@ def check_city(prep, matcher, directory):
         first_leg = validate_report(output)["legs"][0]
         assert extract_route([first_leg]) == expected, name
         assert first_leg["constraint_unverified"] == uncertain, name
+        assert any(note["code"] == "schedule_boundary" and note.get("relation_id") == "99"
+                   for note in first_leg["constraint_notes"]) == (name == "boundary")
     later = directory / "city-later.csv"
     later.write_text(track.read_text(encoding="utf-8")
                      .replace("1796083200", "1796112000")
@@ -206,6 +218,30 @@ def check_city(prep, matcher, directory):
     first_leg = validate_report(output)["legs"][0]
     assert extract_route([first_leg]) == ["10/1+", "12/1+", "13/1+", "14/1+", "11/2+"]
     assert first_leg["constraint_unverified"] and not first_leg["uses_time"]
+    assert any(note["code"] == "missing_time" and note.get("relation_id") == "99"
+               for note in first_leg["constraint_notes"])
+
+    fallback = directory / "unsupported-condition.osm.pbf"
+    write_city(fallback, "none @ (PH)")
+    fallback_graph = directory / "unsupported-condition.json"
+    invoke(prep, fallback, fallback_graph, directory / "unsupported-condition-import.json")
+    output = directory / "unsupported-condition"
+    invoke(matcher, "match", "--roads", fallback_graph, "--track", later, "--out", output,
+           "--time-unit", "s", "--radius-m", "25", "--utc-offset-minutes", "0")
+    first_leg = validate_report(output)["legs"][0]
+    assert extract_route([first_leg]) == ["10/1+", "12/1+", "13/1+", "14/1+", "11/2+"]
+    assert any(note["code"] == "osm_import_constraint" and note.get("relation_id") == "99"
+               for note in first_leg["constraint_notes"])
+
+    unknown = directory / "unknown-direction.csv"
+    unknown.write_text("lon,lat\n0.0085,0\n0.0095,0\n", encoding="utf-8")
+    output = directory / "unknown-direction"
+    invoke(matcher, "match", "--roads", graph, "--track", unknown, "--out", output,
+           "--radius-m", "5")
+    first_leg = validate_report(output)["legs"][0]
+    assert first_leg["constraint_unverified"]
+    assert any(note["road_id"] == "19/1+" and "OSM way 19" in note["detail"]
+               for note in first_leg["constraint_notes"])
 
     legacy = directory / "legacy.gpx"
     legacy.write_text('<gpx version="1.0" creator="MoonMapMatch" '
@@ -252,8 +288,9 @@ def check_bremen(prep, matcher, directory):
     log = directory / "bremen-import.json"
     invoke(prep, source, graph, log, "--max-entities", "6000000")
     info = load(log)
-    assert info["road_count"] == 256147 and info["turn_count"] == 1979
+    assert info["road_count"] == 255337 and info["turn_count"] == 1977
     network = load(graph)
+    assert not any(edge["id"].startswith("357474428/") for edge in network["edges"])
     before, after = "4265306/3+", "4265297/1+"
     assert {"kind": "no", "edges": [before, after]} in network["turns"]
     shapes = {edge["id"]: edge["shape"] for edge in network["edges"]}

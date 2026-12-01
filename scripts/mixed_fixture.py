@@ -33,7 +33,7 @@ def frame(kind, payload):
     return len(header).to_bytes(4, "big") + header + blob
 
 
-def write_city(path):
+def write_city(path, condition="none @ (Mo-Fr 07:00-09:00)"):
     strings = [""]
 
     def index(text):
@@ -57,6 +57,7 @@ def write_city(path):
         node(4, 60000, 0), node(5, 20000, 20000), node(6, 40000, 20000),
         node(7, 30000, 5000, barrier="bollard", motor_vehicle="no"),
         node(8, 0, -3000), node(9, 40000, -3000),
+        node(20, 80000, 0), node(21, 100000, 0),
         way(10, [1, 2]),
         way(11, [2, 3, 4]),
         way(12, [2, 5], **{"motor_vehicle:backward": "no"}),
@@ -64,11 +65,12 @@ def write_city(path):
         way(14, [6, 3], oneway="yes"),
         way(17, [2, 7, 3], oneway="yes"),
         way(18, [8, 9], oneway="-1"),
+        way(19, [20, 21], oneway="typo", junction="roundabout"),
     ])
     restriction = data(4, number(1, 99) + tags({
         "type": "restriction",
         "restriction": "no_straight_on",
-        "restriction:conditional": "none @ (Mo-Fr 07:00-09:00)",
+        "restriction:conditional": condition,
     }) + packed(8, map(index, ["from", "via", "to"])) +
         packed(9, map(zigzag, [10, -8, 9])) + packed(10, [1, 0, 1]))
     table = b"".join(data(1, item.encode("ascii")) for item in strings)

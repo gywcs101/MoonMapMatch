@@ -26,6 +26,8 @@ pub fn MatchReport::to_geojson(self : MatchReport) -> Json {
         "last_point": ToJson::to_json(leg.last_point),
         "uses_time": ToJson::to_json(leg.uses_time),
         "constraint_unverified": ToJson::to_json(leg.constraint_unverified),
+        "constraint_notes": ToJson::to_json(leg.constraint_notes),
+        "search_limited": ToJson::to_json(leg.search_limited),
         "inferred": true,
         "road_ids": ToJson::to_json(leg.roads.map(span => span.road_id)),
       },
@@ -86,5 +88,11 @@ pub fn read_network(input : String) -> Network raise {
   } else {
     []
   }
-  Network::build(data, timed_turns~)
+  let import_issues : Array[ImportIssue] = if json is Object(fields) &&
+    fields.get("import_issues") is Some(issues) {
+    @json.from_json(issues)
+  } else {
+    []
+  }
+  Network::build(data, timed_turns~, import_issues~)
 }

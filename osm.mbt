@@ -1,5 +1,5 @@
 ///|
-#derive(Debug, ToJson)
+#derive(Debug, FromJson, ToJson)
 pub(all) struct ImportIssue {
   relation_id : String?
   reason : String
@@ -17,8 +17,13 @@ pub(all) struct OsmImport {
 ///|
 pub fn OsmImport::network_json(self : OsmImport) -> Json {
   let json = ToJson::to_json(self.network)
-  if json is Object(fields) && !self.timed_turns.is_empty() {
-    fields["timed_turns"] = ToJson::to_json(self.timed_turns)
+  if json is Object(fields) {
+    if !self.timed_turns.is_empty() {
+      fields["timed_turns"] = ToJson::to_json(self.timed_turns)
+    }
+    if !self.issues.is_empty() {
+      fields["import_issues"] = ToJson::to_json(self.issues)
+    }
   }
   json
 }
@@ -46,16 +51,6 @@ fn tags_map(tags : Array[@osm.Tag]) -> Map[String, String] {
 }
 
 ///|
-fn first_tag(tags : Map[String, String], keys : Array[String]) -> String? {
-  for key in keys {
-    if tags.get(key) is Some(value) {
-      return Some(value)
-    }
-  }
-  None
-}
-
-///|
 fn vehicle_road(tags : Map[String, String]) -> Bool {
   guard tags.get("highway") is Some(kind) else { return false }
   match kind {
@@ -80,16 +75,39 @@ fn vehicle_road(tags : Map[String, String]) -> Bool {
 }
 
 ///|
-fn vehicle_access(tags : Map[String, String], direction : String) -> String? {
+fn vehicle_access(
+  tags : Map[String, String],
+  direction : String,
+) -> (String?, Bool) {
+  let mut unknown = false
   for key in ["motorcar", "motor_vehicle", "vehicle", "access"] {
-    if direction != "" && tags.get(key + ":" + direction) is Some(value) {
-      return Some(value)
+    let keys = if direction == "" {
+      [key]
+    } else {
+      [key + ":" + direction, key]
     }
-    if tags.get(key) is Some(value) {
-      return Some(value)
+    for k in keys {
+      if tags.get(k) is Some(value) {
+        match value {
+          "yes"
+          | "designated"
+          | "permissive"
+          | "discouraged"
+          | "no"
+          | "private"
+          | "agricultural"
+          | "forestry"
+          | "emergency"
+          | "destination"
+          | "customers"
+          | "delivery"
+          | "permit" => return (Some(value), unknown)
+          _ => unknown = true
+        }
+      }
     }
   }
-  None
+  (None, unknown)
 }
 
 ///|
@@ -115,22 +133,27 @@ fn conditional_access(tags : Map[String, String]) -> Bool {
 }
 
 ///|
-fn road_direction(tags : Map[String, String]) -> Int32 {
-  match
-    first_tag(tags, [
+fn road_direction(tags : Map[String, String]) -> (Int32, Bool) {
+  let mut unknown = false
+  for
+    key in [
       "oneway:motorcar", "oneway:motor_vehicle", "oneway:vehicle", "oneway",
-    ]) {
-    Some("-1" | "reverse") => -1
-    Some("yes" | "true" | "1") => 1
-    Some(_) => 0
-    None =>
-      if tags.get("junction") == Some("roundabout") ||
-        tags.get("highway") == Some("motorway") {
-        1
-      } else {
-        0
-      }
+    ] {
+    match tags.get(key) {
+      Some("-1" | "reverse") => return (-1, unknown)
+      Some("yes" | "true" | "1") => return (1, unknown)
+      Some("no" | "false" | "0") => return (0, unknown)
+      Some(_) => unknown = true
+      None => ()
+    }
   }
+  let direction = if tags.get("junction") == Some("roundabout") ||
+    tags.get("highway") == Some("motorway") {
+    1
+  } else {
+    0
+  }
+  (direction, unknown)
 }
 
 ///|
@@ -340,7 +363,7 @@ pub fn prepare_osm(
       if !tags.is_empty() {
         let tags = tags_map(tags)
         let barrier = tags.get("barrier")
-        let access = vehicle_access(tags, "")
+        let (access, unknown_access) = vehicle_access(tags, "")
         if access_denied(access) ||
           (
             access is None &&
@@ -355,7 +378,8 @@ pub fn prepare_osm(
           ) {
           blocked_nodes[id] = true
         }
-        if conditional_access(tags) ||
+        if unknown_access ||
+          conditional_access(tags) ||
           (
             access is None &&
             barrier is Some("gate" | "lift_gate" | "swing_gate" | "chain")
@@ -378,14 +402,11 @@ pub fn prepare_osm(
     if !vehicle_road(tags) {
       continue
     }
-    let direction = road_direction(tags)
-    let way_uncertain = conditional_access(tags) ||
-      first_tag(tags, [
-        "oneway:motorcar", "oneway:motor_vehicle", "oneway:vehicle", "oneway",
-      ])
-      is Some("reversible" | "alternating")
-    let forward = vehicle_access(tags, "forward")
-    let backward = vehicle_access(tags, "backward")
+    let (direction, unknown_direction) = road_direction(tags)
+    let way_conditional = conditional_access(tags)
+    let (forward, forward_unknown) = vehicle_access(tags, "forward")
+    let (backward, backward_unknown) = vehicle_access(tags, "backward")
+    let direction_affected : Array[String] = []
     let affected : Array[String] = []
     for i in 1..<refs.length() {
       let a = refs[i - 1]
@@ -441,7 +462,17 @@ pub fn prepare_osm(
           shape: [first, last],
         })
         let access = if suffix == "+" { forward } else { backward }
-        if way_uncertain ||
+        let unknown_access = if suffix == "+" {
+          forward_unknown
+        } else {
+          backward_unknown
+        }
+        if unknown_direction {
+          uncertain[road_id] = true
+          direction_affected.push(road_id)
+        }
+        if way_conditional ||
+          unknown_access ||
           access is Some("destination" | "customers" | "delivery" | "permit") {
           uncertain[road_id] = true
           affected.push(road_id)
@@ -454,10 +485,20 @@ pub fn prepare_osm(
         add(b, a, pb, pa, "-")
       }
     }
-    if way_uncertain || !affected.is_empty() {
+    if unknown_direction {
       issues.push({
         relation_id: None,
-        reason: "conditional, variable or limited access on OSM way \{id}",
+        reason: "unknown or variable oneway on OSM way \{id}; static direction applied",
+        affected_roads: direction_affected,
+      })
+    }
+    if way_conditional ||
+      forward_unknown ||
+      backward_unknown ||
+      !affected.is_empty() {
+      issues.push({
+        relation_id: None,
+        reason: "conditional, unknown or limited access on OSM way \{id}",
         affected_roads: affected,
       })
     }
@@ -560,6 +601,7 @@ pub fn prepare_osm(
             window,
             active_during: false,
             static_rule_index,
+            relation_id: Some(id.to_string()),
           })
         }
         timed_turns.append(
@@ -568,6 +610,7 @@ pub fn prepare_osm(
             window,
             active_during: true,
             static_rule_index: None,
+            relation_id: Some(id.to_string()),
           }),
         )
         continue

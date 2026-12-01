@@ -44,6 +44,7 @@ fn main {
     let graph = @matchlib.Network::build(
       imported.network,
       timed_turns=imported.timed_turns,
+      import_issues=imported.issues,
     )
     @fs.write_string_to_file(args[2], imported.network_json().stringify())
     let report : Json = {

@@ -79,6 +79,7 @@ pub struct Network {
   priv rule_starts : Map[Int32, Array[Int32]]
   priv rule_interiors : Array[Bool]
   priv scheduled : Map[Int32, Array[ScheduledExit]]
+  priv road_issues : Map[String, Array[ImportIssue]]
 }
 
 ///|
@@ -127,6 +128,7 @@ fn cell(value : Double) -> Int32 {
 pub fn Network::build(
   data : NetworkData,
   timed_turns~ : Array[ScheduledTurn] = [],
+  import_issues~ : Array[ImportIssue] = [],
 ) -> Network raise NetworkError {
   guard data.version == 1 else {
     raise InvalidNetwork("unsupported network version")
@@ -282,10 +284,23 @@ pub fn Network::build(
       only: rule.kind == "only",
       window: timed.window,
       active_during: timed.active_during,
+      relation_id: timed.relation_id,
     }
     match scheduled.get(from) {
       Some(exits) => exits.push(exit)
       None => scheduled[from] = [exit]
+    }
+  }
+  let road_issues : Map[String, Array[ImportIssue]] = Map([])
+  for issue in import_issues {
+    for id in issue.affected_roads {
+      guard edge_ids.contains(id) else {
+        raise InvalidNetwork("unknown road in import issue: " + id)
+      }
+      match road_issues.get(id) {
+        Some(issues) => issues.push(issue)
+        None => road_issues[id] = [issue]
+      }
     }
   }
   {
@@ -299,6 +314,7 @@ pub fn Network::build(
     rule_starts,
     rule_interiors,
     scheduled,
+    road_issues,
   }
 }
 
