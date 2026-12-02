@@ -32,7 +32,7 @@ moon run --target native cmd/prepare-osm -- region.osm.pbf network.json import-r
 
 ## 作为库使用
 
-本页描述当前 GitHub 源码。复跑申报功能时使用申报书固定的源码提交。消费端在 `moon.pkg` 中导入 `"gywcs101/MoonMapMatch" @matchlib`，可执行入口见 [examples/basic](examples/basic/main.mbt)。已有路网可重复用于多条轨迹。程序也可以直接传入 `Array[Observation]`，通过 `MatchOptions` 配置候选半径、候选数、断采阈值、速度、最大转移长度及搜索预算。
+运行 `moon add gywcs101/MoonMapMatch@0.2.0` 安装本版。消费端在 `moon.pkg` 中导入 `"gywcs101/MoonMapMatch" @matchlib`，可执行入口见 [examples/basic](examples/basic/main.mbt)。已有路网可重复用于多条轨迹。程序也可以直接传入 `Array[Observation]`，通过 `MatchOptions` 配置候选半径、候选数、断采阈值、速度、最大转移长度及搜索预算。
 
 ```moonbit
 let network = @matchlib.read_network(network_json)
